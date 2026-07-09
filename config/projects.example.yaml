@@ -1,0 +1,30 @@
+# Depot project registry. Real copy lives at ~/.config/depot/projects.yaml (gitignored — local machine paths).
+projects:
+  smoke-screen:
+    repo: ~/smoke/code/smoke-screen
+    worktree_root: ~/workspaces/smoke-screen
+    setup_cmd: ~/dev/depot/projects/smoke-screen/setup.sh
+    dev_cmd: ~/dev/depot/projects/smoke-screen/run.sh
+    archive_cmd: ~/dev/depot/projects/smoke-screen/archive.sh
+    single_instance: true # web/admin ports pinned for Google OAuth redirect_uri allowlist
+
+  melting-v1:
+    repo: ~/melting/code/v1
+    worktree_root: ~/workspaces/melting
+    setup_cmd: ~/dev/depot/projects/melting-v1/setup.sh
+    dev_cmd: ~/dev/depot/projects/melting-v1/run.sh
+    archive_cmd: ~/dev/depot/projects/melting-v1/archive.sh
+    single_instance: false # ports auto-detected; multiple worktrees can run concurrently
+
+  melting-v2:
+    repo: ~/melting/code/melting-v2
+    worktree_root: ~/workspaces/melting-v2
+    setup_cmd: ~/dev/depot/projects/melting-v2/setup.sh
+    dev_cmd: ~/dev/depot/projects/melting-v2/run.sh
+    single_instance: false # scaffold stage, no port-pinning yet — guess, revisit once it's actively developed
+
+  harness:
+    repo: ~/dev/agentic-engineering
+    worktree_root: ~/workspaces/harness
+    setup_cmd: make setup
+    # no dev_cmd — docs/config-only repo, nothing to serve
