@@ -1,9 +1,11 @@
 # Depot roadmap — brainstorm thread & resume state
 
-**Date:** 2026-07-09   **Branch:** `docs/roadmap-specs`
-**Process:** `brainstorm` skill, **Phase 1 (Discuss)** — mid-phase, paused so Davis can continue
-from the Claude App (phone / train). Resume by answering the two **live questions** below, then
-move to Phase 2 (Diverge on core architecture).
+**Date:** 2026-07-09, resolved 2026-07-10   **Branch:** `docs/roadmap-specs` →
+`claude/depot-spec-planning-prs-1zmk4z`
+**Process:** `brainstorm` skill Phase 1 (Discuss) → **CLOSED OUT.** All three live questions
+answered, Phase 2 (diverge on substrate) done inline, and the rewritten spec is
+[`01-session-cockpit.md`](01-session-cockpit.md). This doc is now historical record of how we got
+there — see that spec for the actual design to build from.
 
 > This is the single doc to reopen on the phone. It captures **state + decisions**, not the
 > transcript. The four written specs (`README.md`, `01`, `02`, `03` in this folder) are the prior
@@ -84,56 +86,61 @@ scope? = **Live Question 2** below.
 
 ---
 
-## LIVE QUESTIONS — answer these first to resume (Phase 1 → Phase 2)
+## LIVE QUESTIONS — RESOLVED 2026-07-10
 
-**Q1 — What is a "chat," technically?** (the central fork; decides the whole architecture)
-- (a) A **resumable Claude Code session** — has a session id, you leave and `--resume` back into
-  the same conversation with full history. → Depot's job is to persist/resume/multiplex real
-  sessions. Substrate likely the Claude Code **session/SDK** layer.
-- (b) An **ephemeral terminal tab** you keep open. → Substrate is **tmux-over-ptys**; Depot is a
-  controller/dashboard over persistent terminal sessions.
-- (c) Some mix / something else.
-- Note: a *re-attachable interactive* session in a terminal is genuinely harder than a background
-  process with a scrollback log — it's pty/tmux territory, must be *designed*, not `subprocess.run`.
+**Q1 — What is a "chat," technically?** → **(b) An ephemeral terminal tab: tmux-over-ptys.**
+Agent-agnostic (Claude Code/Codex/Hermes are all just a pane's command), not the Claude Code
+session/SDK layer. Depot runs an isolated `tmux -L depot` server; substrate fork resolved without
+needing a separate Phase 2 divergence session.
 
-**Q2 — Is inbound capture in scope?** Datadog URL / Slack ask / GitHub issue → Depot spins up a
-workspace + seeds a scoped chat with that context. Or does Davis handle intake and Depot only
-manages sessions once they exist?
+**Q2 — Is inbound capture in scope?** → **Yes**, but as **polling adapters**, not push webhooks
+(Depot is a local app, no public endpoint to receive a webhook against). GitHub issues are the
+v1 adapter; Datadog/Slack are specced as future adapters behind the same interface, not built yet.
 
-**Q3 — Confirm the attention-router hypothesis** above is the core (or correct it).
+**Q3 — Confirm the attention-router hypothesis?** → **Refuted as the headline feature.** Reliable
+multi-chat multiplexing + re-attach is the foundational problem; attention state (via output-
+pattern heuristics) is a badge/filter layered on top, not the subsystem the whole cockpit is
+designed around. A related, more specific requirement surfaced instead: the ability to view ~3
+chats from different workspaces **simultaneously**, which is what actually drove the multi-view
+design (join-pane compositing), more than triage did.
 
 ---
 
-## What we still need to go over (after the live questions)
+## What we still needed to go over — now resolved
 
-1. **Phase 2 — Diverge on the multiplexer substrate** (the real design fork):
-   - tmux-orchestration (Depot drives tmux; robust, battle-tested persistence, but shells out)
-   - custom pty manager in Python (full control, more to build/maintain)
-   - Claude Code session/SDK layer (native session resume; but Codex/Hermes differ — heterogeneous)
-   - hybrid (SDK for Claude, pty/tmux for others)
-   - → each: what it's good at · main cost · what it forecloses. Then recommend + Davis picks.
-2. **Attention model:** how a session reports state (needs-input / gate-blocked / done / stuck) —
-   polling output? hook callbacks? exit codes? This is what makes triage work.
-3. **The viewer / re-attach UX:** how you jump into a chat and back out without killing it.
-4. **How sessions map to the tree/UI** with 10+ concurrent across 5–10 workspaces (density,
-   filtering to "who needs me").
-5. **Inbound capture design** (if Q2 = yes): the intake adapters (Datadog/GitHub/Slack) and how
-   context seeds a chat.
-6. **Then revisit specs 02 (harness config) & 03 (Life OS)** — largely still valid, but 03's
-   near-term "scopes view" and 02's spec-binding should be re-fit to the cockpit model.
-7. **MVP cut:** smallest version that replaces conductor for the daily loop.
+1. **Multiplexer substrate** → tmux/pty (Q1), isolated `-L depot` server. No separate divergence
+   session needed; the options in the original list (custom pty manager, Claude session/SDK,
+   hybrid) were superseded once Q1 landed on tmux.
+2. **Attention model** → output-pattern heuristics (tail pane scrollback, pattern-match known
+   prompt/idle markers). Deliberately coarse for v1; not hook-based, consistent with staying
+   agent-agnostic.
+3. **Viewer / re-attach UX** → dynamic join-pane/break-pane compositing into a scratch "focus"
+   window, so multiple chats can be viewed together without disturbing their underlying sessions.
+   Driven by the "3 workspaces at once" requirement, not by the attention-router hypothesis.
+4. **Tree/UI density** → existing project→workspace→chat tree with state badges, plus the
+   join-pane focus/multi-select action for simultaneous viewing.
+5. **Inbound capture design** → generic `InboundItem` adapter interface; GitHub issue polling
+   adapter ships in v1; Datadog/Slack specced as future adapters only.
+6. **Specs 02 (harness config) & 03 (Life OS)** → confirmed still valid as written, but explicitly
+   **deferred past v1** rather than re-fit now — the cockpit ships standalone first.
+7. **MVP cut** → **cockpit only**: spec 01 rewritten as `01-session-cockpit.md`. 02 and 03 are
+   noted as future work in the roadmap README, not rewritten tonight.
+
+Full design is in **[`01-session-cockpit.md`](01-session-cockpit.md)** — decomposed tasks 1.1–1.8,
+acceptance criteria, and the small list of genuinely non-blocking open decisions (exact tmux detach
+keybinding, heuristic threshold tuning, second adapter choice).
 
 ---
 
 ## Reference (don't duplicate — read these)
 
-- `docs/roadmap/README.md` — roadmap overview + cross-cutting decisions (CC-1..4) + the
-  through-line pipeline. **Note:** the pipeline is now "one flow, not the rails."
-- `docs/roadmap/01-agent-launcher.md` — **superseded in spirit**; keep for the config-driven
-  `agents:` idea and the interactive/background mechanics, but the framing must become the
-  multiplexer/cockpit. Rewrite after Q1.
-- `docs/roadmap/02-harness-config.md` — harness config surface, grounded in real files. Still valid.
-- `docs/roadmap/03-life-os-integration.md` — scopes/ledger/spoke layers. Still valid; re-fit later.
+- `docs/roadmap/01-session-cockpit.md` — **the actual spec to build from.** Resolved architecture,
+  design, decomposed tasks 1.1–1.8, acceptance criteria.
+- `docs/roadmap/README.md` — roadmap overview, updated to point at the cockpit as v1 and defer 02/03.
+- `docs/roadmap/01-agent-launcher.md` — superseded; kept for the config-driven `agents:` idea only.
+- `docs/roadmap/02-harness-config.md` — harness config surface, grounded in real files. Still valid,
+  deferred past v1.
+- `docs/roadmap/03-life-os-integration.md` — scopes/ledger/spoke layers. Still valid, deferred past v1.
 
 ---
 
@@ -150,12 +157,11 @@ manages sessions once they exist?
 
 ## Next steps
 
-- [ ] Answer **Q1** (chat = resumable session vs terminal tab) — unblocks the whole architecture.
-- [ ] Answer **Q2** (inbound capture in/out of scope).
-- [ ] Confirm **Q3** (attention-router is the core).
-- [ ] Then: `brainstorm` **Phase 2** — diverge on multiplexer substrate; recommend + pick.
-- [ ] Rewrite `01-agent-launcher.md` → `01-session-cockpit.md` around the chosen approach.
-
-## Suggested skills to continue
-- `brainstorm` (resume Phase 1 → 2), then `grill-me` to nail details, then `write-plan` to
-  decompose the cockpit spec.
+- [x] Answer **Q1** (chat = terminal tab, tmux/pty substrate).
+- [x] Answer **Q2** (inbound capture in scope, polling adapters, GitHub issue first).
+- [x] Confirm/refute **Q3** (attention-router refuted as the core; multiplexing is foundational).
+- [x] Diverge on multiplexer substrate (resolved directly by Q1 — tmux, isolated server).
+- [x] Rewrite `01-agent-launcher.md` → `01-session-cockpit.md` around the chosen approach.
+- [ ] **Build task 1.1** (depot-managed tmux server lifecycle) — first implementation step.
+- [ ] Tune state-heuristic thresholds once real chats are running (task 1.6/1.8).
+- [ ] Pick the second inbound adapter (Datadog vs Slack) after the GitHub adapter ships.

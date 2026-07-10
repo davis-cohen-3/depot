@@ -1,4 +1,9 @@
-# Spec 01 — Agent launcher
+# Spec 01 — Agent launcher (superseded)
+
+> **Superseded by [`01-session-cockpit.md`](01-session-cockpit.md).** The brainstorm in
+> `thoughts.md` reframed Depot from a spec→agent→PR pipeline enforcer into a conductor.build
+> replacement: a multi-chat, tmux-backed session cockpit. The config-driven `agents:` idea below
+> is still reused there; the interactive/background suspend model is not. Kept for reference only.
 
 **Goal.** Replace `o = bare shell` with `o = launch something at this worktree`, where
 "something" is a shell **or** a coding agent (Claude Code / Codex / Hermes), in one of two modes:
