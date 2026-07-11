@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from depot.config import Project
+from depot.ports import allocate_port
 from depot.worktrees import Worktree
 
 
@@ -20,6 +21,7 @@ class ServerHandle:
     worktree: str
     process: asyncio.subprocess.Process
     started_at: float
+    port: int = 0
     log: deque[str] = field(default_factory=lambda: deque(maxlen=2000))
 
 
@@ -44,6 +46,11 @@ class ServerManager:
         if not project.dev_cmd:
             raise ValueError(f"{project.name} has no dev_cmd configured")
 
+        port = allocate_port(
+            project.name,
+            worktree.name,
+            taken={h.port for h in self._handles.values()},
+        )
         process = await asyncio.create_subprocess_shell(
             project.dev_cmd,
             cwd=worktree.path,
@@ -53,6 +60,7 @@ class ServerManager:
                 **os.environ,
                 "DEPOT_ROOT_PATH": str(project.repo),
                 "DEPOT_WORKSPACE_NAME": worktree.name,
+                "DEPOT_PORT": str(port),
             },
         )
         handle = ServerHandle(
@@ -60,6 +68,7 @@ class ServerManager:
             worktree=worktree.name,
             process=process,
             started_at=time.time(),
+            port=port,
         )
         self._handles[(project.name, worktree.name)] = handle
         asyncio.create_task(self._pump_output(handle, on_output))

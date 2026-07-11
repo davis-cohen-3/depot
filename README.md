@@ -19,6 +19,10 @@ root, and the setup/dev/archive commands to run. See `config/projects.example.ya
 `projects/<name>/{setup,run,archive}.sh` hold the actual scripts (ported from each project's old
 `conductor/` folder). Depot always invokes them with `cwd` set to the worktree, and exports
 `DEPOT_ROOT_PATH` (the canonical checkout) and `DEPOT_WORKSPACE_NAME` (the worktree name).
+Run and archive scripts also get `DEPOT_PORT` — a per-worktree port derived deterministically
+from the project and worktree names (43000–43999), so concurrent worktrees don't collide and
+archive scripts can scope cleanup to the same port a past run used. Scripts with externally
+pinned ports (e.g. OAuth redirect allowlists) are free to ignore it.
 
 `single_instance: true` means only one dev server can run for that project at a time (e.g.
 smoke-screen, whose web/admin ports are pinned for OAuth) — starting one elsewhere prompts to

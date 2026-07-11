@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from depot.config import Project
+from depot.ports import seed_port
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,9 @@ def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
                 **os.environ,
                 "DEPOT_ROOT_PATH": str(project.repo),
                 "DEPOT_WORKSPACE_NAME": worktree.name,
+                # The seed is what start() exported unless that port was busy at
+                # launch — archive scripts scope cleanup (e.g. pkill a tunnel) by it.
+                "DEPOT_PORT": str(seed_port(project.name, worktree.name)),
             },
         )
     result = subprocess.run(
