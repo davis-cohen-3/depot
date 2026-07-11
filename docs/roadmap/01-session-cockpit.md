@@ -22,6 +22,11 @@ framing (suspend-into-one-shell-or-background-process) is superseded.
 > Design re-opens at brainstorm Phase 2 with the forks recorded in
 > `specs/agent-dashboard/sessions/001_brainstorm-phase1-handoff.md` (phone-access path, event
 > layer, backend shape). Do not build from this spec until that supersedes or amends it.
+>
+> **Update, later 2026-07-11: re-resolved.** Phase 2/3 + grilling completed the same day; the
+> active, buildable v1 spec is the **[agent-dashboard epic](../../specs/agent-dashboard/README.md)**
+> (tasks 01–11, `status: ready`). This document remains as the substrate-design record it
+> carries forward.
 
 **Goal.** Depot becomes a **replacement for conductor.build**: the single cockpit through which
 all of Davis's coding-agent interaction flows, across many projects. Mental model: "Claude

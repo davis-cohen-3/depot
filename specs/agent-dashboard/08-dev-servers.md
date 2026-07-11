@@ -1,0 +1,51 @@
+---
+status: ready
+tier: T3
+hotspots: []
+---
+
+# 08 · Dev servers into tmux (retire ServerManager's subprocess model)
+
+> Part of the [agent-dashboard epic](./README.md). **Depends on [04](./04-web-shell.md).**
+> May run in parallel with 05/06 and 07.
+
+## Goal
+Dev servers run as tmux sessions on the depot socket — surviving daemon restarts — and appear
+in the shell as terminal panes like everything else.
+
+## Approach (resolved at the epic level; supersedes roadmap CC-1 fully)
+Start = `tmux new-session -d -s dev-<project>--<worktree> -c <path> "<dev_cmd>"` with
+`@depot_dev` tag, `remain-on-exit on`, and the existing env contract injected —
+**preserve PR #5's DEPOT_PORT allocation logic verbatim** (deterministic per (project,
+worktree)), relocated into the session environment. `single_instance` enforcement moves from
+the dashboard UI into the daemon (server-side rule: starting a second instance in a
+single-instance project returns 409 + the running worktree; UI offers stop-and-start). Stop =
+`kill-session`. Logs/interaction = the ordinary terminal pane over `@depot_dev`-tagged sessions
+(bridge already validates that tag, per 03). `ServerManager`'s asyncio-subprocess machinery is
+deleted; its port-allocation function and tests move to the new module.
+
+## Task decomposition
+1. Dev-session start/stop in the daemon (tag, env, DEPOT_PORT, single_instance rule) +
+   `/api/dev-servers/...` endpoints.
+2. UI: run/stop actions on workspace rows; dev-server rows open as panes — deps: #1.
+3. Delete the subprocess ServerManager; migrate its DEPOT_PORT tests — deps: #1, #2.
+
+## Acceptance criteria
+- [ ] A dev server started from the UI keeps running across a daemon restart and its pane
+      re-attaches; `DEPOT_PORT` visible in the server's env matches the allocation scheme.
+- [ ] Second start in a `single_instance` project → 409 surfaced as the stop-and-start prompt;
+      non-single-instance projects run concurrently (melting-v1 case).
+- [ ] Crashed dev server shows `crashed` badge with output inspectable (`remain-on-exit`).
+- [ ] `make check` green; no references to the old ServerManager remain.
+
+## Out of scope
+Classifier internals (06 owns badge semantics); the Textual TUI keeps its own old path until 11
+(freeze means don't touch it, even for this).
+
+## Context pointers
+- `src/depot/servers.py` — DEPOT_PORT allocation (PR #5) to preserve; subprocess model to delete.
+- `tests/test_servers.py` — port tests to migrate.
+- Epic README: tmux conventions, everything-in-tmux decision.
+
+## Verification
+Gate + restart-survival walkthrough on a real melting-v1 dev server (verify-before-done).
