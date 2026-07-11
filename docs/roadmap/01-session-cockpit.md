@@ -36,7 +36,8 @@ These were open forks in `thoughts.md`; all are now resolved and drive the desig
 | Q1 | What is a "chat," technically? | **A tmux/pty terminal tab.** Agent-agnostic (Claude Code, Codex, Hermes all just run as the pane's command) — not a Claude-Code-native resumable session. |
 | Q2 | Inbound capture in scope? | **Yes**, via **polling adapters** (not push webhooks — Depot is a local app with no public endpoint). GitHub issues ship first; Datadog/Slack are future adapters behind the same interface. |
 | Q3 | Is attention-routing the core problem? | **No.** Reliable multiplexing + re-attach across ~10 concurrent chats is the foundational problem; attention state is a badge/filter layered on top, not the headline feature. |
-| — | State signal mechanism | **Output-pattern heuristics** over a `pipe-pane`-streamed log per chat (not polled `capture-pane`). No agent-specific hooks required, consistent with the agent-agnostic substrate. |
+| — | State signal mechanism | **Process-state first, output patterns second**, over a `pipe-pane`-streamed log per chat (not polled `capture-pane`): tmux's own pane state (`pane_dead`, foreground command) is authoritative for `done`/`crashed`; patterns only classify live panes (`running`/`idle`/`needs-input`). No agent-specific hooks required, consistent with the agent-agnostic substrate. |
+| — | Attention delivery | Tree badges **plus a desktop notification** (macOS `osascript`/`terminal-notifier`) on transitions into `needs-input`/`done`, debounced per chat — at ~10 concurrent chats the badge only works while looking at Depot; the notification is what makes it a cockpit. |
 | — | Multi-view / re-attach UX | **Dynamic join-pane compositing** on an isolated tmux server (see below). |
 | — | Detach mechanism | **Root-key-table, no-prefix binding** (`bind-key -n F12 detach-client`) on the depot server. Works identically whether or not Depot itself happens to be launched from inside a personal tmux session — sidesteps prefix-key nesting entirely rather than depending on socket isolation alone. |
 | — | Chat identity across restarts | **Stable UUID per chat**, cross-referenced via a tmux window user option (`@depot_chat_id`) against a local Depot-owned manifest. This is what makes "chats survive a Depot restart" actually true, not just a claim. |
@@ -112,10 +113,15 @@ To view ~3 chats at once (from any workspace/project, not just one workspace):
   state dir, not polled with repeated `capture-pane` calls — push-based, scales fine at ~10
   concurrent chats, and doubles as a persisted transcript. Reuses the same tail/pump pattern
   Depot's dev-server `LogScreen` already implements.
-- Classify into `running` / `idle` / `needs-input` / `done` / `stuck` via pattern matching:
-  known CLI prompt strings (e.g. Claude Code's `>` prompt at rest), a plain shell prompt after the
-  agent process exits (`done`), no output for N seconds while the process is still alive
+- **Layered classification** (field lesson: pattern-only detection is the documented fragile
+  spot of every tool in this space): tmux's own process state — `pane_dead`,
+  `#{pane_current_command}` — decides `done`/`crashed` authoritatively; output patterns only
+  classify **live** panes into `running` / `idle` / `needs-input`: known CLI prompt strings
+  (e.g. Claude Code's `>` prompt at rest), no output for N seconds while the process is alive
   (`stuck`/`idle` — heuristic, expect false positives, tune the threshold empirically).
+- **Desktop notification on attention transitions:** entering `needs-input` or `done` fires a
+  macOS notification naming the chat (`osascript`/`terminal-notifier`), emitted from the same
+  classifier and debounced per chat (once per transition, not per matching output line).
 - This is intentionally coarse for v1. It's a heuristic layered on top of the multiplexer, not a
   subsystem the whole cockpit is designed around (per Q3).
 
@@ -197,12 +203,17 @@ tiled attach; after detaching, all three chats are tracked correctly in their ow
 windows (new window identities are fine; stable chat ids are not lost), still running, with no
 lost output.
 
-### 1.6 — State heuristic + tree badges *(T2)*
-Implement `pipe-pane` log streaming per chat and the output-pattern classifier reading it; wire
-badges into the existing tree. This is also the readiness signal 1.3's `send_keys` seeding waits on.
+### 1.6 — State classifier (process-state + patterns), badges, notifications *(T2)*
+Implement `pipe-pane` log streaming per chat and the layered classifier reading it — pane process
+state (`pane_dead`, foreground command) decides `done`/`crashed`, output patterns classify live
+panes — wire badges into the existing tree, and fire a debounced desktop notification on
+transitions into `needs-input`/`done`. This is also the readiness signal 1.3's `send_keys`
+seeding waits on.
 **Acceptance:** a chat sitting at an agent's idle prompt shows `needs-you`/`idle` appropriately; a
-chat whose process has exited shows `done` (visible thanks to `remain-on-exit`, not a vanished
-window); thresholds are tunable constants, not hardcoded magic numbers buried in logic.
+chat whose process has exited shows `done` via pane state (visible thanks to `remain-on-exit`, not
+a vanished window) even when its output matches no pattern; entering `needs-input`/`done` produces
+one macOS notification naming the chat per transition; thresholds are tunable constants, not
+hardcoded magic numbers buried in logic.
 
 ### 1.7 — Inbound capture interface + GitHub adapter *(T3)*
 Define `InboundItem` and the adapter registration contract; implement the GitHub issue poller;
@@ -222,10 +233,48 @@ Per the project's "don't claim done on unrun code": one multi-chat focus session
 - **D-heuristic-tuning** — idle/stuck thresholds and prompt-pattern list per agent will need
   empirical tuning once real chats are running (1.6/1.8).
 - **D-adapter-order** — Datadog vs Slack as the second inbound adapter: revisit after the GitHub
-  adapter ships and proves the interface out.
+  adapter ships and proves the interface out. (Field data point, 2026-07-10: Linear is the most
+  common second adapter in comparable tools — Conductor, Grove, AgentRail — but the personal
+  workflows this cockpit serves start from Datadog URLs and Slack asks, so those still lead.)
 - **D-f12-collision** — if `F12` turns out to already be bound to something on a given machine's
   terminal/OS layer, it's a one-line config override to a different root-key binding, not a
   redesign; not worth pre-emptively solving without a concrete collision.
+
+## Field validation (2026-07-10)
+
+Before build, the resolved decisions above were validated against the tool landscape:
+conductor.build (the recipe benchmark), Grove, claude-squad, manifold, vibemux, PATAPIM, Omnara,
+Sculptor, native Claude Code / Claude Desktop multi-session features, Warren, and Google
+Antigravity's Agent Manager. Outcome: **every resolved decision is field-confirmed** — tmux
+substrate (custom pty layers each rebuilt terminal emulation and paid for it), agent-agnostic
+panes (table stakes even in Conductor now), UUID + manifest identity (matches the field's
+state-file + reconciliation pattern), root-key detach (vibemux independently picked `F12`;
+Grove's default `Ctrl+B D` is the nested-tmux trap), polling adapters (webhooks are the
+server-hosted tier), and multi-view as baseline demand (grid views everywhere — though native
+Claude Desktop went sidebar-plus-one-pane, so join-pane compositing remains a differentiator, as
+does multi-chat-per-workspace: Conductor is still one chat per workspace). Two hardenings from
+the validation are folded into 1.6: process-state layering under the output patterns (pattern-only
+detection is the universally documented fragile spot) and attention notifications.
+
+Divergences from the field are conscious drops, not omissions:
+
+- **Diff review loop** (Conductor's stickiest feature: diff → inline comment → agent refine,
+  before the PR) — dropped; Depot reviews at the PR back-gate per the roadmap pipeline. Revisit
+  post-v1 only if PR-gate review proves too slow in practice.
+- **Checkpoints / turn-by-turn revert** (Conductor) — dropped; requires agent-integrated chat↔git
+  snapshots, incompatible with the agent-agnostic pty substrate. Git discipline (task branches,
+  small commits) is the recovery story.
+- **Context-window % per chat** — deferred; needs per-agent output parsing (e.g. Claude Code's
+  statusline). Fits later as an optional per-agent "enrichment pattern" in the `agents:` config.
+- **Event-driven prompt injection** (e.g. on-commit → `send-keys` into a chat) — deferred; a
+  natural extension of the seeding path + adapter interface once both exist.
+- **Context forking** (manifold) — ignored; needs agent-native session duplication, against the
+  agent-agnostic substrate.
+- **Kanban boards, PM-suite integration wizards, container/OS-user isolation, coordinator-agent
+  pipelines** — ignored for v1 by existing decisions (one-flow-not-mandate; personal local tool).
+- **Warren** (Jaymin West) — not a competitor: the autonomous complement (ephemeral sandboxed
+  runs dispatched over HTTP, NDJSON event streams back). A future "dispatch to Warren" action
+  belongs beside "open as chat" in a later spec, not in v1.
 
 ## Connection to the other specs
 
