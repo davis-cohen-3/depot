@@ -10,7 +10,10 @@ from pathlib import Path
 def pr_status(worktree_path: Path) -> str:
     result = subprocess.run(
         ["gh", "pr", "view", "--json", "number,state,isDraft"],
-        cwd=worktree_path, capture_output=True, text=True, timeout=8,
+        cwd=worktree_path,
+        capture_output=True,
+        text=True,
+        timeout=8,
     )
     if result.returncode != 0:
         return "—"

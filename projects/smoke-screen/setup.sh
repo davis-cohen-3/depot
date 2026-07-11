@@ -42,5 +42,9 @@ echo "2. Installing npm dependencies..."
 npm install
 
 echo ""
+echo "3. Installing local harness (skips if repo not harnessed)..."
+"$HOME/dev/depot/lib/install-harness.sh"
+
+echo ""
 echo "=== Setup complete ==="
 echo "Run dev server from Depot (r on this worktree)."

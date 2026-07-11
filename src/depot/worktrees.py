@@ -22,9 +22,7 @@ class Worktree:
 
 
 def _run(args: list[str], cwd: Path) -> str:
-    result = subprocess.run(
-        args, cwd=cwd, capture_output=True, text=True, timeout=10
-    )
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=10)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -85,7 +83,9 @@ def create_worktree(project: Project, branch: str) -> tuple[bool, str]:
 
     add = subprocess.run(
         ["git", "-C", str(project.repo), "worktree", "add", str(target), "-b", branch],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     if add.returncode != 0:
         return False, add.stderr.strip()
@@ -93,8 +93,12 @@ def create_worktree(project: Project, branch: str) -> tuple[bool, str]:
     output = add.stdout.strip()
     if project.setup_cmd:
         setup = subprocess.run(
-            project.setup_cmd, cwd=target, shell=True,
-            capture_output=True, text=True, timeout=600,
+            project.setup_cmd,
+            cwd=target,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=600,
             env={
                 **os.environ,
                 "DEPOT_ROOT_PATH": str(project.repo),
@@ -111,8 +115,12 @@ def create_worktree(project: Project, branch: str) -> tuple[bool, str]:
 def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
     if project.archive_cmd:
         subprocess.run(
-            project.archive_cmd, cwd=worktree.path, shell=True,
-            capture_output=True, text=True, timeout=120,
+            project.archive_cmd,
+            cwd=worktree.path,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
             env={
                 **os.environ,
                 "DEPOT_ROOT_PATH": str(project.repo),
@@ -121,6 +129,8 @@ def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
         )
     result = subprocess.run(
         ["git", "-C", str(project.repo), "worktree", "remove", str(worktree.path), "--force"],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     return result.returncode == 0, (result.stdout + result.stderr).strip()

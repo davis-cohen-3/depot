@@ -56,14 +56,18 @@ class ServerManager:
             },
         )
         handle = ServerHandle(
-            project=project.name, worktree=worktree.name,
-            process=process, started_at=time.time(),
+            project=project.name,
+            worktree=worktree.name,
+            process=process,
+            started_at=time.time(),
         )
         self._handles[(project.name, worktree.name)] = handle
         asyncio.create_task(self._pump_output(handle, on_output))
         return handle
 
-    async def _pump_output(self, handle: ServerHandle, on_output: Callable[[], None] | None) -> None:
+    async def _pump_output(
+        self, handle: ServerHandle, on_output: Callable[[], None] | None
+    ) -> None:
         assert handle.process.stdout is not None
         async for raw_line in handle.process.stdout:
             handle.log.append(raw_line.decode(errors="replace").rstrip())
