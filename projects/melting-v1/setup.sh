@@ -238,9 +238,13 @@ else
 fi
 
 echo ""
+echo "7. Installing local harness (skips if repo not harnessed)..."
+"$HOME/dev/depot/lib/install-harness.sh"
+
+echo ""
 echo "=== Setup Complete ==="
 echo ""
 echo "Next steps:"
 echo "  1. Edit .env with your API keys (OPENAI_API_KEY, etc.)"
 echo "  2. Edit services/scraper-v2/.env with matching secrets"
-echo "  3. Run: ./conductor/run_dev_mcp.sh"
+echo "  3. Run the dev server from Depot (r on this worktree)."
