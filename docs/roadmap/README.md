@@ -38,7 +38,7 @@ pick/write a spec ──▶ bind it to a workspace ──▶ open a chat with an
 
 | # | Spec | One-liner | Status |
 |---|------|-----------|--------|
-| 1 | [Session cockpit](01-session-cockpit.md) | Multi-chat, tmux-backed cockpit: launch/re-attach/view-multiple concurrent agent chats across workspaces, with GitHub-issue inbound capture | **v1 — build this first** |
+| 1 | [Session cockpit](01-session-cockpit.md) | Multi-chat, tmux-backed cockpit: launch/re-attach/view-multiple concurrent agent chats across workspaces, with GitHub-issue inbound capture | **⛔ UI layer superseded 2026-07-11** — substrate stands; UI is a web/desktop shell w/ embedded xterm.js per `specs/agent-dashboard/`; design re-opens at brainstorm Phase 2 before any build |
 | 2 | [Harness config viewer/editor](02-harness-config.md) | View & edit the *config surface* of the custom harness from inside Depot; bind a workspace to a spec | Deferred past v1, still valid as written |
 | 3 | [Life OS integration](03-life-os-integration.md) | Group workspaces by **scope/workstream**; define the ledger + spoke contract so Depot becomes the hub's coding surface | Deferred past v1, still valid as written |
 
