@@ -27,3 +27,129 @@
   setup/run/archive scripts, harness-travel via .git/info/exclude manifest
   (install-harness.sh / sync-harness.sh), DEPOT_* env contract. Known gap: DEPOT_PORT is
   consumed by run scripts but never allocated/exported by Depot.
+
+## Phase 2/3 — Diverge + Converge (2026-07-11, resumed after the cockpit-spec supersession)
+
+- CONSTRAINT — backend shape is forced, not a fork: sessions outlive the UI and the phone
+  must reach them with no desktop UI open ⇒ an always-on daemon on the MacBook
+  (launchd-managed), never a server-started-by-the-UI.
+- CONSTRAINT — substrate carries forward unchanged from `docs/roadmap/01-session-cockpit.md`
+  (incl. its 2026-07-10 field-validation hardenings): isolated `tmux -L depot` server,
+  one window per chat + `remain-on-exit`, stable chat UUIDs (`@depot_chat_id`) + manifest
+  reconciliation, prompt-seeding rule, inbound-capture adapters (GitHub issues first).
+- Options laid out: **A** — one Python daemon absorbing the existing guts (config registry,
+  worktrees, ServerManager, pr_status) + browser SPA, xterm.js↔tmux over WebSockets
+  (server-side pty running `tmux attach`), chrome = tree/badges/diff/artifact viewers,
+  phone = same responsive UI over Tailscale, push via ntfy deep links. **B** — thin daemon +
+  Telegram/ntfy bot as the phone surface (replies via `send-keys`), web shell second.
+  **C** — buy the terminal layer: ttyd per pane, thin chrome page embedding them.
+- DECISION (architecture, Davis, 2026-07-11) — **Option A: one always-on Python daemon,
+  web-first.**
+  - Why B lost: permanently maintains a second, lossy interaction surface; phone replies are
+    half-blind against ANSI-heavy agent TUIs; session content transits a third party.
+  - Why C lost: iframe-shallow — chrome and terminals can't touch each other, which guts the
+    richer-chrome ambition (inline diff→agent, click-to-inject) that motivated rejecting the
+    pure TUI. Its lesson survives as risk-ordering: the FIRST vertical slice is one xterm.js
+    pane ↔ one tmux window over the daemon's WebSocket; ttyd remains the escape hatch for
+    that one layer if Python-side bridging fights us.
+  - Grafted from B: push notifications from day one via ntfy deep-linking into the PWA,
+    title-only content so nothing sensitive leaves the tailnet.
+- DECISION (desktop rendering, Davis, 2026-07-11) — **web-only build; desktop runs the
+  installed PWA.** A Tauri wrap of the same URL is a pre-designed escape hatch (~a day, no
+  architecture change) taken only if daily keyboard/window friction proves real (`⌘W` cannot
+  be intercepted in a browser/PWA). Explicitly rejected: Electron/Tauri-first, which
+  front-loads packaging pain before terminal fidelity is validated.
+- DECISION (event layer, 2026-07-11) — the fork converged identically across all options:
+  layered classifier carried from the cockpit spec (tmux process-state authoritative for
+  done/crashed; output patterns classify live panes), running in the daemon. Optional
+  per-CLI hook enrichment (e.g. Claude Code hooks POSTing to a daemon endpoint) is a later
+  additive layer, not v1.
+- DECISION (phone-access path, 2026-07-11) — responsive web UI over **Tailscale**
+  (tailnet-only; Tailscale provides identity + TLS), resolving the Phase-1 open fork.
+  The messaging-bridge path is rejected as the interaction surface, kept only as the dumb
+  push channel (ntfy).
+
+## Grilling thread (2026-07-11)
+
+- DECISION (chat primitive, Davis) — **one tmux *session* per chat**, not one window in a
+  shared session (revises the cockpit spec's substrate). `@depot_chat_id` becomes a session
+  user option. Rationale: each browser pane needs an independent attach; grouped sessions
+  (`new-session -t <chat>`, `destroy-unattached on` set ONLY on viewer sessions, base
+  created `-d` and never attached directly) give per-viewer focus/size independence — and
+  the old spec's entire join-pane/break-pane identity-churn mechanism becomes unnecessary
+  rather than ported. Research confirmed: grouped sessions are standard and safe at ~10
+  bases + a few viewers each; `window-size latest` + `aggressive-resize on` is the
+  multi-viewer resize policy; terminado (maintained, Jupyter) is the pty↔WebSocket bridge
+  candidate; xterm.js = `@xterm/xterm` v6 scoped packages (+fit/webgl addons). Known rough
+  edge: mobile-Safari input quirks (hardware-kbd Ctrl+C bug, weak touch) — phone terminal
+  will be serviceable, not luxurious.
+- DECISION (process supervision, Davis) — **everything long-running lives in tmux; the
+  daemon holds zero long-running children.** Dev servers move out of ServerManager's
+  asyncio-subprocess model into their own tmux sessions (`dev/<project>/<worktree>`) on the
+  depot server: they survive daemon restarts (which happen on every Depot deploy),
+  `pipe-pane` replaces the custom log pump, the UI gets them for free as terminal panes,
+  and one classifier covers chats and dev servers alike. PR #5's DEPOT_PORT allocation
+  survives, relocated into the tmux session environment. Daemon is stateless-restartable
+  by construction. Fully supersedes roadmap CC-1.
+- DECISION (daemon lifecycle, Davis) — **user LaunchAgent** (needs user context: tmux
+  socket, gh auth, keychain), KeepAlive + RunAtLoad; deploy = `git pull && launchctl
+  kickstart -k` via `make deploy`. Binds 127.0.0.1 on one fixed port; tailnet exposure via
+  `tailscale serve`. Daemon boot = ensure `-L depot` server exists + manifest
+  reconciliation (old task 1.1 semantics relocated). Restart contract: WebSockets drop and
+  reconnect; all state rebuilds from tmux + manifest.
+- DECISION (dogfooding isolation, Davis) — **namespaced dev mode from day one**:
+  `DEPOT_ENV=dev` shifts tmux socket (`-L depot-dev`), port, and state dir, so a
+  foreground/reload dev daemon never collides with the production LaunchAgent instance
+  that is managing real worktrees (including Depot's own).
+- DECISION (web stack, Davis) — **FastAPI + an owned pty↔WebSocket bridge** (os.openpty +
+  asyncio pump running `tmux -L depot attach` per viewer; terminado's BSD source as the
+  reference for resize/backpressure/cleanup edge cases). Rejected: Tornado-because-terminado
+  (whole API in a dated framework for one component) and mixing Tornado handlers into
+  Starlette. Rationale: the bridge IS the product's make-or-break component — own it; ttyd
+  remains the escape hatch. **Frontend: React + Vite + TypeScript** (melting-v2 apps/web
+  idiom), `@xterm/xterm` v6 + fit/webgl addons, in `web/`; daemon serves built assets; Vite
+  dev server proxies to the `DEPOT_ENV=dev` daemon.
+- DECISION (state store, Davis) — **SQLite via stdlib sqlite3**, one file per env in the
+  state dir; single-writer (daemon only); tiny schema, no ORM. Holds: chat manifest,
+  inbound-capture dedupe set (must survive restarts or every GitHub issue re-surfaces),
+  notification debounce, small status-transition history. CC-3 boundary restated: this is
+  Depot-local operational state, never the Life OS ledger, never cross-domain truth.
+- DECISION (security posture, Davis) — daemon binds **127.0.0.1 only**; tailnet exposure
+  via `tailscale serve` (tailnet-only HTTPS); `tailscale funnel` (public) is FORBIDDEN in
+  the spec text. No app-level auth v1 (solo tailnet; Tailscale device identity is the
+  auth). **Non-negotiable from day one: strict Origin + Host validation on every WebSocket
+  and API endpoint** — any website in the user's browser can attempt
+  ws://127.0.0.1:<port>, and our WS injects keystrokes into bypass-permissions agents;
+  Origin allowlist (localhost + ts.net host) + Host check (DNS-rebinding defense) closes
+  it. ntfy topic ID treated as a secret (env/config, never committed).
+- DECISION (push channel, Davis) — **hosted ntfy.sh, strict title-only content policy**:
+  title like `◆ <profile> · <project>/<worktree> needs input`, no body, no output
+  excerpts — only repo/worktree names ever transit ntfy.sh. Tap deep-links to
+  `https://<host>.ts.net/chat/<uuid>` (Tailscale iOS on-demand VPN). Upgrade path named in
+  the spec, not built: self-hosted ntfy with upstream APNs relay (content stays local) if
+  the policy ever feels tight. Debounce per classifier transition, per chat.
+- DECISION (multi-viewer semantics, Davis) — **accept the tmux shared-content model**:
+  `window-size latest` + `aggressive-resize on` server-wide on `-L depot`; latest-active
+  viewer wins wrap width, passive same-chat viewers see cosmetic reflow (rare, solo user).
+  Rejected: per-viewer virtual-terminal re-rendering (owning a terminal-state machine to
+  fix a cosmetic case). Multi-chat layout is pure CSS grid over independent panes — no
+  tmux involvement (the web dividend: old join-pane machinery stays dead).
+- DECISION (v1 scope, Davis) — exit criterion: **conductor AND the Textual TUI both
+  retire at v1**. IN: daemon core (tmux lifecycle, SQLite manifest + reconciliation,
+  DEPOT_ENV namespacing); bridge + web shell (tree/badges, N-pane terminal grid,
+  launch/attach); session profiles + seeding; daily-loop parity (worktree create/archive
+  incl. setup scripts + harness travel, dev servers in tmux, PR creation); classifier +
+  badges + ntfy push; read-only diff viewer; markdown artifact viewer. OUT (named
+  fast-follows): inbound capture/GitHub adapter; inline diff-comments→agent; phone
+  quick-reply composer; per-CLI hook enrichment; Tauri wrap; second adapter. Acknowledged:
+  this v1 is bigger than the old TUI spec — parity requirement grew it; mitigated by
+  build order (bridge-first vertical slice), owned by write-plan.
+- DECISION (transition, Davis) — (1) **Textual TUI frozen** (bugfix-only) and daily-driven
+  alongside conductor until the Q9 parity checklist passes; at cutover, `app.py` +
+  `screens/` are DELETED (git history is the archive; config/worktrees/pr_status survive
+  as daemon modules). (2) Buildable spec lives at **`specs/agent-dashboard/spec.md`**
+  (harness spec-folder shape, next to this thoughts.md); roadmap docs remain
+  vision/context with pointers. (3) **Adopt the harness into depot before task 1**
+  (adopt-harness from a depot session) — gate exists but no .claude/: FLOOR,
+  branch-protection hook, spec binding, verify-before-done are prerequisites for the
+  build sessions.

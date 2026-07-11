@@ -1,0 +1,53 @@
+---
+status: ready
+tier: T3
+hotspots: [outbound-send]
+---
+
+# 06 · State classifier + tree badges + ntfy push
+
+> Part of the [agent-dashboard epic](./README.md). **Depends on [05](./05-chat-launch.md).**
+
+## Goal
+Every chat and dev-server row carries a live state badge (`running · idle · needs-input · done ·
+crashed`), and transitions into `needs-input`/`done` push to the phone.
+
+## Approach (carried from the cockpit spec's field-validated 1.6, relocated into the daemon)
+Per tracked session: `pipe-pane -o` streams output to `<state-dir>/logs/<session>.log`; the
+classifier consumes the stream **layered**: tmux process state (`pane_dead`,
+`#{pane_current_command}`) is authoritative for `done`/`crashed`; output patterns classify live
+panes only (per-profile prompt-idle patterns, e.g. Claude Code's rest prompt; no output for N
+seconds while alive → `idle`/`stuck`). Thresholds and pattern lists are named constants /
+per-profile config — tunable, not buried. Transitions: write `transitions`, emit events-WS
+delta (badge), and on entry to `needs-input`/`done` POST to ntfy (topic from env; **title-only**
+per the epic content policy, `Click` header = `https://<ts-host>/chat/<uuid>`), debounced via the
+`notified` table (once per transition, not per matching line). This task also delivers the
+**readiness signal** that completes 05's `send_keys` seeding: pending seed + first `needs-input`
+classification → inject via `send-keys`, clear pending.
+
+## Task decomposition
+1. pipe-pane wiring + log streaming consumer (asyncio, per-session task).
+2. Layered classifier + transitions + events-WS badges — deps: #1.
+3. ntfy sender (env-config topic, title-only, debounce) — deps: #2.
+4. `send_keys` seed injection on first readiness — deps: #2.
+
+## Acceptance criteria
+- [ ] A chat at Claude Code's idle prompt shows `needs-input`; a chat whose process exited shows
+      `done` **via pane state even if no pattern matched** (visible thanks to `remain-on-exit`).
+- [ ] One ntfy notification per transition, none on repeated matching output; notification body
+      contains no session output (title-only policy proven by inspection of the sent payload).
+- [ ] A `send_keys`-profile chat launched with a prompt receives it exactly once, after readiness.
+- [ ] Thresholds/patterns are constants or config — a test exercises the classifier on recorded
+      log fixtures.
+- [ ] `make check` green.
+
+## Out of scope
+Per-CLI hook enrichment (named fast-follow); phone deep-link verification end-to-end (10).
+
+## Context pointers
+- Epic README: push-channel decision + content policy; ntfy topic = secret (env only).
+- `docs/roadmap/01-session-cockpit.md` §State signal — the carried, field-validated design.
+
+## Verification
+Gate + live walkthrough: watch badges move through a real chat's lifecycle; kill the agent
+process and see `done`; confirm the ntfy payload on-device (verify-before-done).
