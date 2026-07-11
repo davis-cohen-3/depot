@@ -68,6 +68,37 @@ def test_foreign_host_is_rejected() -> None:
     assert response.status_code == 403
 
 
+def test_missing_origin_on_post_is_rejected() -> None:
+    env = make_env()
+    app = create_app(env)
+
+    @app.post("/api/echo")
+    def echo() -> dict[str, bool]:
+        return {"ok": True}
+
+    client = TestClient(app, base_url=f"http://localhost:{env.port}")
+
+    assert client.post("/api/echo").status_code == 403
+    assert (
+        client.post("/api/echo", headers={"Origin": f"http://localhost:{env.port}"}).status_code
+        == 200
+    )
+
+
+def test_duplicate_origin_headers_are_rejected() -> None:
+    client = make_client(make_env())
+
+    response = client.get(
+        "/api/health",
+        headers=[
+            ("Origin", "https://evil.example"),
+            ("Origin", "http://localhost:33769"),
+        ],
+    )
+
+    assert response.status_code == 403
+
+
 def test_configured_ts_host_origin_and_host_pass() -> None:
     env = make_env(ts_host="mac.tail1234.ts.net")
     client = TestClient(create_app(env), base_url="https://mac.tail1234.ts.net")
@@ -95,6 +126,10 @@ def test_websocket_handshake_with_foreign_origin_is_rejected() -> None:
         with client.websocket_connect(
             "/ws/echo", headers={"Origin": "https://evil.example", **host}
         ) as ws:
+            ws.receive_text()
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/echo", headers=host) as ws:
             ws.receive_text()
 
     with client.websocket_connect(

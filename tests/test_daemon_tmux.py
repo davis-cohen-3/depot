@@ -50,6 +50,13 @@ def test_has_session_tracks_session_existence(socket: str) -> None:
     assert tmux.has_session(socket, "chat-abc") is True
 
 
+def test_has_session_requires_exact_match_not_prefix(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-abcdef"], check=True)
+
+    assert tmux.has_session(socket, "chat-abc") is False
+
+
 def test_list_sessions_returns_all_names(socket: str) -> None:
     tmux.ensure_server(socket)
     for name in ("chat-abc", "dev-depot--main"):
