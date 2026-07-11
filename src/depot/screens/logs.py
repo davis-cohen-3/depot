@@ -33,7 +33,7 @@ class LogScreen(Screen):
 
     def _drain(self) -> None:
         log = self.query_one("#log", RichLog)
-        new_lines = list(self._handle.log)[self._last_len:]
+        new_lines = list(self._handle.log)[self._last_len :]
         for line in new_lines:
             log.write(line)
         self._last_len = len(self._handle.log)

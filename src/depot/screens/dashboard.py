@@ -63,12 +63,16 @@ class DashboardScreen(Screen):
         tree.root.remove_children()
         self._wt_nodes = {}
         for project in self.app.projects:
-            project_node = tree.root.add(project.name, data={"kind": "project", "project": project}, expand=True)
+            project_node = tree.root.add(
+                project.name, data={"kind": "project", "project": project}, expand=True
+            )
             for wt in discover(project):
                 handle = self.app.server_manager.handle_for(project.name, wt.name)
                 dev = "● running" if handle else "○"
                 label = _row_label(wt, "…", dev)
-                node = project_node.add_leaf(label, data={"kind": "worktree", "worktree": wt, "project": project})
+                node = project_node.add_leaf(
+                    label, data={"kind": "worktree", "worktree": wt, "project": project}
+                )
                 self._wt_nodes[(project.name, wt.name)] = node
                 self.run_worker(self._fetch_pr_status(project, wt), exclusive=False)
 
@@ -201,7 +205,10 @@ class DashboardScreen(Screen):
             self.run_worker(self._archive(project, wt))
 
         self.app.push_screen(
-            ConfirmScreen(f"Remove worktree {wt.name} ({project.name})? This cannot be undone.", confirm_label="Remove"),
+            ConfirmScreen(
+                f"Remove worktree {wt.name} ({project.name})? This cannot be undone.",
+                confirm_label="Remove",
+            ),
             on_confirm,
         )
 
