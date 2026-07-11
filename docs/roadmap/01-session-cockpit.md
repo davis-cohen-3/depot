@@ -1,8 +1,27 @@
 # Spec 01 — Session cockpit (supersedes "Agent launcher")
 
-**Status:** rewritten per the brainstorm reframe in `thoughts.md` (2026-07-09/10). This is the
-spec to build from; `01-agent-launcher.md` is kept for its config-driven `agents:` idea but its
+**Status:** rewritten per the brainstorm reframe in `thoughts.md` (2026-07-09/10). ~~This is the
+spec to build from~~; `01-agent-launcher.md` is kept for its config-driven `agents:` idea but its
 framing (suspend-into-one-shell-or-background-process) is superseded.
+
+> **⛔ 2026-07-11 — UI layer superseded; build hard-stopped before task 1.1.** Reconciling this
+> spec against the parallel brainstorm in `specs/agent-dashboard/` (2026-07-09 evening, halted
+> before Phase 2) surfaced a conflict, and Davis ruled the **agent-dashboard decisions govern**:
+> the UI is a **local desktop/web shell with embedded xterm.js terminals** attached to the same
+> tmux sessions, with chrome around them (diff viewer, plan-artifact viewer, glanceable states) —
+> the pure-Textual-TUI evolution this spec assumes was explicitly rejected there, and **push
+> notifications + two-way phone communication** is a load-bearing requirement this spec never
+> absorbed.
+>
+> What carries forward unchanged (UI-agnostic substrate, incl. the 2026-07-10 field-validation
+> hardenings): the isolated `tmux -L depot` server, one-window-per-chat + `remain-on-exit`,
+> stable chat UUIDs (`@depot_chat_id`) + manifest reconciliation (task 1.1–1.2), launch/seeding
+> rules (1.3), the layered state classifier + notifications (1.6), and inbound capture (1.7).
+> What dies with the TUI framing: Textual suspend/attach + `F12` detach (1.4) and join-pane
+> compositing (1.5) — a web shell renders N terminals natively and never needs to move panes.
+> Design re-opens at brainstorm Phase 2 with the forks recorded in
+> `specs/agent-dashboard/sessions/001_brainstorm-phase1-handoff.md` (phone-access path, event
+> layer, backend shape). Do not build from this spec until that supersedes or amends it.
 
 **Goal.** Depot becomes a **replacement for conductor.build**: the single cockpit through which
 all of Davis's coding-agent interaction flows, across many projects. Mental model: "Claude
