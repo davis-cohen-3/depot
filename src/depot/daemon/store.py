@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, fields
 from pathlib import Path
+from typing import Iterator
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (
@@ -35,13 +37,16 @@ class Store:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            yield conn
 
     def add_chat(self, chat: Chat) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO chats VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO chats (id, project, workspace, profile, tmux_session, created_at, closed_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     chat.id,
                     chat.project,
@@ -71,6 +76,8 @@ class Store:
         return self._select("")
 
     def _select(self, where: str) -> list[Chat]:
+        # `where` is internal-only literal text — never pass caller-controlled input.
+        columns = ", ".join(field.name for field in fields(Chat))
         with self._connect() as conn:
-            rows = conn.execute(f"SELECT * FROM chats {where}").fetchall()
+            rows = conn.execute(f"SELECT {columns} FROM chats {where}").fetchall()
         return [Chat(*row) for row in rows]

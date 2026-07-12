@@ -77,6 +77,7 @@ def test_unknown_tagged_session_is_adopted(socket: str, store: Store) -> None:
     assert chat.id == "uuid-stray"
     assert chat.tmux_session == "chat-handmade"
     assert chat.created_at != ""
+    assert (chat.project, chat.workspace, chat.profile) == ("", "", "")
 
 
 def test_untagged_sessions_are_ignored(socket: str, store: Store) -> None:

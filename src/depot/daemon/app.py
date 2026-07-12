@@ -84,7 +84,16 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
             for name, chats in sorted(chats_by_workspace.items()):
                 # Open chats whose worktree vanished must stay visible in the tree.
                 workspaces.append(
-                    {"name": name, "missing": True, "chats": _chat_dicts(chats, live_ids)}
+                    {
+                        "name": name,
+                        "path": None,
+                        "branch": None,
+                        "dirty": None,
+                        "ahead": None,
+                        "behind": None,
+                        "missing": True,
+                        "chats": _chat_dicts(chats, live_ids),
+                    }
                 )
             projects.append(
                 {"name": project.name, "repo": str(project.repo), "workspaces": workspaces}

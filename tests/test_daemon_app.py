@@ -243,6 +243,8 @@ def test_tree_puts_orphan_chats_in_missing_workspace(tmp_path: Path) -> None:
     assert workspace["name"] == "gone"
     assert workspace["missing"] is True
     assert workspace["chats"][0]["id"] == "uuid-orphan"
+    assert workspace["path"] is None
+    assert workspace["branch"] is None
 
 
 def test_tree_surfaces_adopted_chats_without_project(tmp_path: Path) -> None:
