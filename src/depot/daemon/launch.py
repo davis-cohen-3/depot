@@ -18,6 +18,22 @@ def render_command(profile: Profile, prompt: str) -> str:
     return profile.launch.replace("{prompt}", quoted).strip()
 
 
+def sanitize_seed(prompt: str) -> str:
+    # A send_keys seed is typed verbatim into a live (possibly bypass-permissions) agent pty.
+    # `send-keys -l` stops tmux from reading key names, but raw CR/LF/ESC/Ctrl bytes are still
+    # interpreted by the guest program — a CR submits an extra line, ESC drives its TUI. Collapse
+    # whitespace controls to a space, drop the rest, so the seed types as one line + one Enter.
+    out = []
+    for ch in prompt:
+        if ch in "\n\r\t":
+            out.append(" ")
+        elif ord(ch) < 0x20 or ch == "\x7f":
+            continue
+        else:
+            out.append(ch)
+    return " ".join("".join(out).split())
+
+
 def launch_chat(
     store: Store,
     socket: str,
@@ -60,6 +76,8 @@ def launch_chat(
         closed_at=None,
     )
     store.add_chat(chat)
-    if profile.seed_via == "send_keys" and prompt:
-        store.set_pending_seed(chat_id, prompt)
+    if profile.seed_via == "send_keys":
+        seed = sanitize_seed(prompt)
+        if seed:
+            store.set_pending_seed(chat_id, seed)
     return chat, ""

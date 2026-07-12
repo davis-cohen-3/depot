@@ -171,6 +171,117 @@ def test_new_chat_session_duplicate_name_reports_failure(socket: str, tmp_path) 
     assert "duplicate" in error
 
 
+def test_pane_state_reports_alive_running_command(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(
+        ["tmux", "-L", socket, "new-session", "-d", "-s", "chat-a", "sleep 30"], check=True
+    )
+
+    state = tmux.pane_state(socket, "chat-a")
+
+    assert state.dead is False
+    assert state.exit_status is None
+    assert "sleep" in state.command
+
+
+def test_pane_state_reports_dead_with_exit_status(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "set-option", "-g", "remain-on-exit", "on"], check=True)
+    subprocess.run(
+        ["tmux", "-L", socket, "new-session", "-d", "-s", "chat-b", "sh -c 'exit 3'"], check=True
+    )
+    for _ in range(100):
+        if tmux.pane_state(socket, "chat-b").dead:
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    state = tmux.pane_state(socket, "chat-b")
+
+    assert state.dead is True
+    assert state.exit_status == 3
+
+
+def test_pane_state_of_missing_session_is_none(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    assert tmux.pane_state(socket, "no-such") is None
+
+
+def test_send_keys_literal_delivers_text_verbatim_then_enter(socket: str, tmp_path: Path) -> None:
+    tmux.ensure_server(socket)
+    out = tmp_path / "typed.txt"
+    # a shell reads a line and writes it; hostile key-name-like text must land literally
+    subprocess.run(
+        [
+            "tmux",
+            "-L",
+            socket,
+            "new-session",
+            "-d",
+            "-s",
+            "chat-k",
+            f"sh -c 'read x; echo \"$x\" > {out}'",
+        ],
+        check=True,
+    )
+    hostile = "Enter C-c $(touch /tmp/x) ; literal"
+
+    tmux.send_keys(socket, "chat-k", hostile)
+    for _ in range(100):
+        if out.exists():
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    assert out.read_text().strip() == hostile
+
+
+def test_capture_pane_returns_rendered_content(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(
+        [
+            "tmux",
+            "-L",
+            socket,
+            "new-session",
+            "-d",
+            "-s",
+            "chat-cap",
+            "sh -c 'echo RENDERED; sleep 30'",
+        ],
+        check=True,
+    )
+    for _ in range(100):
+        if "RENDERED" in tmux.capture_pane(socket, "chat-cap"):
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    assert "RENDERED" in tmux.capture_pane(socket, "chat-cap")
+
+
+def test_capture_pane_of_missing_session_is_empty(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    assert tmux.capture_pane(socket, "no-such") == ""
+
+
+def test_pipe_pane_streams_output_to_log(socket: str, tmp_path: Path) -> None:
+    tmux.ensure_server(socket)
+    log = tmp_path / "s.log"
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-c"], check=True)
+
+    tmux.pipe_pane(socket, "chat-c", str(log))
+    subprocess.run(
+        ["tmux", "-L", socket, "send-keys", "-t", "chat-c", "echo streamed-marker", "Enter"],
+        check=True,
+    )
+    for _ in range(100):
+        if log.exists() and "streamed-marker" in log.read_text(errors="replace"):
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    assert "streamed-marker" in log.read_text(errors="replace")
+
+
 def test_set_global_option_is_readable_back(socket: str) -> None:
     tmux.ensure_server(socket)
 

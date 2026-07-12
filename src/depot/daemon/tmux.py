@@ -3,11 +3,59 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import dataclass
 
 
 def _run(socket: str, *args: str) -> subprocess.CompletedProcess[str]:
     # timeout: a wedged tmux must never hang the daemon indefinitely
     return subprocess.run(["tmux", "-L", socket, *args], capture_output=True, text=True, timeout=5)
+
+
+@dataclass(frozen=True)
+class PaneState:
+    dead: bool
+    exit_status: int | None
+    command: str
+
+
+def pane_state(socket: str, session: str) -> PaneState | None:
+    result = _run(
+        socket,
+        "display-message",
+        "-p",
+        "-t",
+        session,
+        "#{pane_dead}\t#{pane_dead_status}\t#{pane_current_command}",
+    )
+    # A live server with no matching session returns rc=0 and empty output, not an error.
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    dead_str, _, rest = result.stdout.rstrip("\n").partition("\t")
+    status_str, _, command = rest.partition("\t")
+    dead = dead_str == "1"
+    exit_status = int(status_str) if dead and status_str.strip() else None
+    return PaneState(dead=dead, exit_status=exit_status, command=command)
+
+
+def send_keys(socket: str, session: str, text: str) -> None:
+    # -l (literal) + `--` so the seeded prompt is typed verbatim and NEVER interpreted as
+    # tmux key names (C-c, Enter, ...). A separate Enter submits it. Hotspot: this types into
+    # a live, possibly bypass-permissions agent session.
+    _run(socket, "send-keys", "-t", session, "-l", "--", text)
+    _run(socket, "send-keys", "-t", session, "Enter")
+
+
+def capture_pane(socket: str, session: str) -> str:
+    # -p prints the rendered visible pane content (tmux strips escapes) — the current screen,
+    # not the raw byte history. This is the reliable source for prompt-pattern detection.
+    result = _run(socket, "capture-pane", "-p", "-t", session)
+    return result.stdout if result.returncode == 0 else ""
+
+
+def pipe_pane(socket: str, session: str, log_path: str) -> None:
+    # -o: toggle so a repeat call is idempotent-ish, but we only start it once per session.
+    # The shell command appends; the daemon owns the log file's lifecycle.
+    _run(socket, "pipe-pane", "-o", "-t", session, f"cat >> {log_path}")
 
 
 def server_alive(socket: str) -> bool:

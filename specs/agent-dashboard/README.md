@@ -54,8 +54,11 @@ daily-loop parity means running three tools, which is worse than today.
   `aggressive-resize on`; chat/dev sessions get `remain-on-exit on` (dead panes stay inspectable;
   closing is an explicit user action).
 - **Config schema growth (CC-2 still applies):** registry gains top-level `profiles:` —
-  `{launch: "<template with {prompt}>", seed_via: arg|send_keys}`. Real registry
-  (`~/.config/depot/projects.yaml`) and `config/projects.example.yaml` stay byte-in-sync.
+  `{launch: "<template with {prompt}>", seed_via: arg|send_keys, agent: bool}`. `agent`
+  (default true; added in 06) marks whether the classifier/notifier runs on the session —
+  agent chats are classified, non-agent sessions (ad-hoc terminals + dev servers, both owned by
+  08) are not. Real registry (`~/.config/depot/projects.yaml`) and
+  `config/projects.example.yaml` stay byte-in-sync.
 - **SQLite is Depot-local operational state** (chats manifest, transitions, notify debounce) —
   never the Life OS ledger (CC-3).
 - **API surface (details in sub-specs):** REST `/api/tree`, `/api/chats*`, `/api/workspaces*`,
@@ -73,7 +76,7 @@ daily-loop parity means running three tools, which is worse than today.
 | 05 | [session profiles + chat lifecycle](./05-chat-launch.md) | 02, 04 | seeding/send-keys | ready |
 | 06 | [classifier + badges + ntfy push](./06-classifier-notify.md) | 05 | outbound-send | ready |
 | 07 | [worktree + PR parity](./07-worktree-pr-parity.md) | 04 | destructive archive | ready |
-| 08 | [dev servers into tmux](./08-dev-servers.md) | 04 | — | ready |
+| 08 | [dev servers + ad-hoc terminals into tmux](./08-dev-servers.md) | 04 | — | ready |
 | 09 | [diff viewer + artifact viewer](./09-diff-artifact.md) | 04 | path traversal | ready |
 | 10 | [PWA + responsive + tailscale serve](./10-phone-pwa.md) | 06 | exposure | ready |
 | 11 | [end-to-end verification + cutover](./11-verify-cutover.md) | all | deletion | ready |

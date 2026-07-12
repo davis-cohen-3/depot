@@ -234,6 +234,26 @@ def test_tree_joins_registry_worktrees_and_live_chats(tmp_path: Path) -> None:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
 
+def test_tree_surfaces_recorded_transition_state(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(tree_chat("uuid-ni", "main", "chat-ni"))
+    store.record_transition("uuid-ni", "running", "2026-07-12T10:00:00+00:00")
+    store.record_transition("uuid-ni", "needs-input", "2026-07-12T10:00:09+00:00")
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    tree = client.get("/api/tree").json()
+
+    (chat,) = tree["projects"][0]["workspaces"][0]["chats"]
+    assert chat["id"] == "uuid-ni"
+    assert chat["state"] == "needs-input"
+
+
 def test_tree_puts_orphan_chats_in_missing_workspace(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"

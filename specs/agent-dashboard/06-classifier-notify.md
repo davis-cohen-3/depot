@@ -13,8 +13,24 @@ Every chat and dev-server row carries a live state badge (`running · idle · ne
 crashed`), and transitions into `needs-input`/`done` push to the phone.
 
 ## Approach (carried from the cockpit spec's field-validated 1.6, relocated into the daemon)
-Per tracked session: `pipe-pane -o` streams output to `<state-dir>/logs/<session>.log`; the
-classifier consumes the stream **layered**: tmux process state (`pane_dead`,
+**Agent-only (decided 2026-07-12):** classification and notification run ONLY on agent
+sessions. Profiles gain an `agent: bool` flag (default `true`; `config.py` + example sync, CC-2);
+non-agent profiles — the ad-hoc terminals and dev servers that [08](./08-dev-servers.md)
+formalizes — are never classified and never notified on (a shell at its prompt is not
+`needs-input`). Chats with an unknown/empty profile (adopted sessions) are skipped too. This
+flag is added here because the classifier is the first consumer; 08 surfaces it in the UI.
+
+**Pattern source (revised 2026-07-12, verified):** the `pipe-pane` byte stream does NOT reliably
+carry a full-screen TUI's current prompt — claude draws `? for shortcuts`, then later bytes
+(its own tmux-detection hints) overwrite that screen line in the stream, so whether the footer is
+in the recent log is timing-dependent. The **rendered pane** (`capture-pane -p`) always reflects
+the current screen. So classification reads `capture-pane` (content-diff across ticks = activity
+for the idle timer; content-match = the prompt pattern); `pipe-pane -o` still runs as the
+persisted transcript sink. This is NOT the "repeated capture-pane polling" the cockpit warned
+against (that was about the transcript mechanism) — it's one cheap point-in-time read per tick.
+
+Per tracked session: `pipe-pane -o` streams output to `<state-dir>/logs/<session>.log` (transcript
+sink); the classifier is **layered**: tmux process state (`pane_dead`,
 `#{pane_current_command}`) is authoritative for `done`/`crashed`; output patterns classify live
 panes only (per-profile prompt-idle patterns, e.g. Claude Code's rest prompt; no output for N
 seconds while alive → `idle`/`stuck`). Thresholds and pattern lists are named constants /
@@ -26,12 +42,15 @@ per the epic content policy, `Click` header = `https://<ts-host>/chat/<uuid>`), 
 classification → inject via `send-keys`, clear pending.
 
 ## Task decomposition
-1. pipe-pane wiring + log streaming consumer (asyncio, per-session task).
+0. Profile `agent: bool` flag (default true) + example sync; classifier/notify gate on it.
+1. pipe-pane wiring + log streaming consumer (asyncio, per-session task) — agent sessions only.
 2. Layered classifier + transitions + events-WS badges — deps: #1.
 3. ntfy sender (env-config topic, title-only, debounce) — deps: #2.
 4. `send_keys` seed injection on first readiness — deps: #2.
 
 ## Acceptance criteria
+- [ ] A non-agent profile (`agent: false`, e.g. a `shell` terminal) is never classified and
+      never triggers a notification — no badge transitions, no ntfy POST.
 - [ ] A chat at Claude Code's idle prompt shows `needs-input`; a chat whose process exited shows
       `done` **via pane state even if no pattern matched** (visible thanks to `remain-on-exit`).
 - [ ] One ntfy notification per transition, none on repeated matching output; notification body

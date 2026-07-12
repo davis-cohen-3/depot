@@ -8,10 +8,15 @@
 # {prompt} must stay UNQUOTED — write `claude {prompt}`, never `claude "{prompt}"`. The prompt
 # is already shell-quoted before substitution; wrapping it in your own quotes reopens shell
 # injection from a web-supplied string, so Depot rejects quoted templates at load time.
+#
+# `agent: true` (the default) means the state classifier runs on the session — badges + phone
+# push on needs-input/done. Set `agent: false` for non-agent sessions (plain shells, dev servers)
+# so a shell sitting at its prompt is never classified or notified on.
 profiles:
   claude:
     launch: claude {prompt}
     seed_via: arg
+    agent: true
 
 projects:
   smoke-screen:

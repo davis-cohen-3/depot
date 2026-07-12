@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Mapping
 
 
+DEFAULT_NTFY_SERVER = "https://ntfy.sh"
+
+
 @dataclass(frozen=True)
 class DaemonEnv:
     name: str
@@ -14,6 +17,8 @@ class DaemonEnv:
     port: int
     state_dir: Path
     ts_host: str | None = None
+    ntfy_topic: str | None = None
+    ntfy_server: str = DEFAULT_NTFY_SERVER
 
     @property
     def allowed_origins(self) -> frozenset[str]:
@@ -41,4 +46,6 @@ def resolve_env(environ: Mapping[str, str]) -> DaemonEnv:
         port=33769 if name == "dev" else 33768,
         state_dir=Path.home() / ".local" / "state" / f"depot{suffix}",
         ts_host=environ.get("DEPOT_TS_HOST") or None,
+        ntfy_topic=environ.get("DEPOT_NTFY_TOPIC") or None,
+        ntfy_server=environ.get("DEPOT_NTFY_SERVER") or DEFAULT_NTFY_SERVER,
     )
