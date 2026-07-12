@@ -117,7 +117,9 @@ def create_app(
         return {"projects": projects, "unassigned": _chat_dicts(unassigned, live_ids)}
 
     @app.post("/api/refresh")
-    def refresh() -> dict[str, bool]:
+    async def refresh() -> dict[str, bool]:
+        # async so publish touches the subscribers' asyncio queues on the loop
+        # thread — a sync handler would run in the threadpool.
         bus.publish({"type": "tree_changed"})
         return {"ok": True}
 
