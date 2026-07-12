@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
-from contextlib import asynccontextmanager
+import uuid
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import HTMLResponse
+from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
 from depot.config import DEFAULT_CONFIG_PATH, load_projects
 from depot.daemon import tmux
+from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
 from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.reconcile import reconcile
@@ -100,7 +106,99 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
             )
         return {"projects": projects, "unassigned": _chat_dicts(unassigned, live_ids)}
 
+    @app.websocket("/ws/term/{target}")
+    async def term_ws(ws: WebSocket, target: str) -> None:
+        if not _viewable(env.socket, target):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        viewer = f"view-{uuid.uuid4().hex[:8]}"
+        tmux.new_viewer_session(env.socket, viewer, target=target)
+        # The other end is xterm.js, whatever this process's own TERM says.
+        bridge = PtyBridge(
+            ["tmux", "-L", env.socket, "attach", "-t", viewer],
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        try:
+            await bridge.start()
+            await _arm_destroy_unattached(env.socket, viewer)
+            pump = asyncio.create_task(_pump_output(bridge, ws))
+            try:
+                await _pump_input(bridge, ws)
+            finally:
+                pump.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pump
+        finally:
+            await bridge.close()
+            tmux.kill_session(env.socket, viewer)
+
+    if env.name == "dev":
+
+        @app.get("/dev/term.html")
+        def term_page() -> HTMLResponse:
+            return HTMLResponse((Path(__file__).parent / "dev_term.html").read_text())
+
     return app
+
+
+def _viewable(socket: str, target: str) -> bool:
+    # Hotspot: this WS types keystrokes into the target — only sessions Depot
+    # tagged (@depot_chat_id chats, @depot_dev dev servers) may ever be attached.
+    tags = tmux.session_chat_ids(socket)
+    if target not in tags:
+        return False
+    if tags[target] is not None:
+        return True
+    return tmux.get_session_option(socket, target, "@depot_dev") is not None
+
+
+async def _arm_destroy_unattached(socket: str, viewer: str) -> None:
+    # Setting destroy-unattached before our pty client attaches would reap the
+    # viewer instantly, so wait for the attach to land first.
+    for _ in range(100):
+        if tmux.session_attached_count(socket, viewer) > 0:
+            break
+        await asyncio.sleep(0.02)
+    tmux.set_session_option(socket, viewer, "destroy-unattached", "on")
+
+
+async def _pump_output(bridge: PtyBridge, ws: WebSocket) -> None:
+    with suppress(Exception):
+        while True:
+            data = await bridge.read()
+            if data == b"":
+                break
+            await ws.send_bytes(data)
+        await ws.close()
+
+
+async def _pump_input(bridge: PtyBridge, ws: WebSocket) -> None:
+    with suppress(WebSocketDisconnect):
+        while True:
+            message = await ws.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            data = message.get("bytes")
+            if data:
+                bridge.write(data)
+                continue
+            text = message.get("text")
+            if text:
+                _apply_control_frame(bridge, text)
+
+
+def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
+    try:
+        frame = json.loads(text)
+        if frame.get("type") == "resize":
+            cols, rows = int(frame["cols"]), int(frame["rows"])
+        else:
+            return
+    except (ValueError, KeyError, TypeError):
+        return
+    if 1 <= cols <= 1000 and 1 <= rows <= 1000:
+        bridge.resize(cols=cols, rows=rows)
 
 
 def _chat_dicts(chats: list[Chat], live_ids: set[str]) -> list[dict[str, object]]:

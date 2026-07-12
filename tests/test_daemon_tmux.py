@@ -77,6 +77,49 @@ def test_session_chat_ids_maps_tagged_and_untagged(socket: str) -> None:
     assert tmux.session_chat_ids(socket) == {"chat-1a2b3c4d": "uuid-1", "plain": None}
 
 
+def test_get_session_option_reads_tag_or_none(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "dev-x"], check=True)
+    subprocess.run(
+        ["tmux", "-L", socket, "set-option", "-t", "dev-x", "@depot_dev", "depot--main"],
+        check=True,
+    )
+
+    assert tmux.get_session_option(socket, "dev-x", "@depot_dev") == "depot--main"
+    assert tmux.get_session_option(socket, "dev-x", "@depot_chat_id") is None
+    assert tmux.get_session_option(socket, "no-such", "@depot_dev") is None
+
+
+def test_new_viewer_session_groups_to_target_and_kills_cleanly(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-base"], check=True)
+
+    tmux.new_viewer_session(socket, "view-abc", target="chat-base")
+
+    assert tmux.has_session(socket, "view-abc") is True
+    group = subprocess.run(
+        ["tmux", "-L", socket, "display-message", "-p", "-t", "view-abc", "#{session_group}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert group != ""
+
+    tmux.kill_session(socket, "view-abc")
+
+    assert tmux.has_session(socket, "view-abc") is False
+    assert tmux.has_session(socket, "chat-base") is True
+
+
+def test_set_session_option_is_readable_back(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-s"], check=True)
+
+    tmux.set_session_option(socket, "chat-s", "@depot_chat_id", "uuid-42")
+
+    assert tmux.get_session_option(socket, "chat-s", "@depot_chat_id") == "uuid-42"
+
+
 def test_set_global_option_is_readable_back(socket: str) -> None:
     tmux.ensure_server(socket)
 

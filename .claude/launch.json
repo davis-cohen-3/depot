@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "daemon-dev",
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["daemon-dev"],
+      "port": 33769
+    }
+  ]
+}

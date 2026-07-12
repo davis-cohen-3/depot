@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Throwaway bridge harness (task 03). Served only when DEPOT_ENV=dev; dies at task 04. -->
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>depot term harness</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6/css/xterm.min.css" />
+  <style>
+    html, body { height: 100%; margin: 0; background: #000; }
+    #status { color: #888; font: 12px monospace; padding: 4px 8px; }
+    #term { height: calc(100% - 24px); }
+  </style>
+</head>
+<body>
+  <div id="status">connecting…</div>
+  <div id="term"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js"></script>
+  <script>
+    const session = new URLSearchParams(location.search).get("session");
+    const status = document.getElementById("status");
+    if (!session) {
+      status.textContent = "usage: /dev/term.html?session=<tmux-session>";
+      throw new Error("no session");
+    }
+    const term = new Terminal({ fontSize: 13, scrollback: 5000 });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(document.getElementById("term"));
+    fit.fit();
+
+    const encoder = new TextEncoder();
+    let ws = null;
+
+    function sendResize() {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      }
+    }
+
+    function connect() {
+      ws = new WebSocket(`ws://${location.host}/ws/term/${encodeURIComponent(session)}`);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { status.textContent = `attached: ${session}`; sendResize(); };
+      ws.onmessage = (e) => term.write(new Uint8Array(e.data));
+      ws.onclose = () => {
+        status.textContent = "disconnected — retrying…";
+        setTimeout(connect, 1000);
+      };
+    }
+
+    term.onData((d) => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(d));
+    });
+    // debug hooks for driving the harness from devtools/automation
+    window.depotTerm = term;
+    window.depotSend = (s) => ws && ws.readyState === WebSocket.OPEN && ws.send(encoder.encode(s));
+    window.addEventListener("resize", () => { fit.fit(); sendResize(); });
+    connect();
+  </script>
+</body>
+</html>
