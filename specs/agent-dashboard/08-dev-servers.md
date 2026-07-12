@@ -4,14 +4,24 @@ tier: T3
 hotspots: []
 ---
 
-# 08 · Dev servers into tmux (retire ServerManager's subprocess model)
+# 08 · Dev servers + ad-hoc terminals into tmux (retire ServerManager's subprocess model)
 
 > Part of the [agent-dashboard epic](./README.md). **Depends on [04](./04-web-shell.md).**
 > May run in parallel with 05/06 and 07.
 
 ## Goal
-Dev servers run as tmux sessions on the depot socket — surviving daemon restarts — and appear
-in the shell as terminal panes like everything else.
+Dev servers **and ad-hoc terminals** run as tmux sessions on the depot socket — surviving daemon
+restarts — and appear in the shell as terminal panes like everything else. Both are
+**non-agent** sessions (`agent: false` profiles, decided 2026-07-12): the classifier (06) never
+runs on them and they never push phone notifications — a shell sitting at its prompt is not
+`needs-input`.
+
+**Ad-hoc terminal** = "open a plain shell in this workspace" (run a dev command by hand, a test
+suite, a REPL). It reuses 05's launch machinery unchanged — a `shell` profile
+(`{launch: zsh, agent: false}`) already works today; this task makes it first-class: a distinct
+"Terminal" affordance (not buried in the agent profile picker) and, if useful, a session kind
+tag so terminals read as terminals, not chats. Configured dev servers are the same primitive
+with `dev_cmd` + `DEPOT_PORT` + `single_instance` on top.
 
 ## Approach (resolved at the epic level; supersedes roadmap CC-1 fully)
 Start = `tmux new-session -d -s dev-<project>--<worktree> -c <path> "<dev_cmd>"` with
@@ -29,6 +39,9 @@ deleted; its port-allocation function and tests move to the new module.
    `/api/dev-servers/...` endpoints.
 2. UI: run/stop actions on workspace rows; dev-server rows open as panes — deps: #1.
 3. Delete the subprocess ServerManager; migrate its DEPOT_PORT tests — deps: #1, #2.
+4. First-class ad-hoc terminal: a "Terminal" launch affordance (a non-agent `shell` profile,
+   `agent: false`) distinct from the agent profile picker; ships an example `shell` profile.
+   The `agent` flag already exists (added in 06 for classifier gating) — this just surfaces it.
 
 ## Acceptance criteria
 - [ ] A dev server started from the UI keeps running across a daemon restart and its pane
@@ -36,6 +49,8 @@ deleted; its port-allocation function and tests move to the new module.
 - [ ] Second start in a `single_instance` project → 409 surfaced as the stop-and-start prompt;
       non-single-instance projects run concurrently (melting-v1 case).
 - [ ] Crashed dev server shows `crashed` badge with output inspectable (`remain-on-exit`).
+- [ ] An ad-hoc terminal opens in a chosen workspace, runs shell commands, and is NOT classified
+      or notified on by 06 (verified: no badge churn / no ntfy push for a shell at its prompt).
 - [ ] `make check` green; no references to the old ServerManager remain.
 
 ## Out of scope
