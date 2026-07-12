@@ -28,6 +28,18 @@ def has_session(socket: str, name: str) -> bool:
     return _run(socket, "has-session", "-t", f"={name}").returncode == 0
 
 
+def session_chat_ids(socket: str) -> dict[str, str | None]:
+    """Every session on the socket -> its @depot_chat_id tag (None when untagged)."""
+    result = _run(socket, "list-sessions", "-F", "#{session_name}\t#{@depot_chat_id}")
+    if result.returncode != 0:
+        return {}
+    out: dict[str, str | None] = {}
+    for line in result.stdout.splitlines():
+        name, _, chat_id = line.partition("\t")
+        out[name] = chat_id or None
+    return out
+
+
 def list_sessions(socket: str) -> list[str]:
     result = _run(socket, "list-sessions", "-F", "#{session_name}")
     if result.returncode != 0:
