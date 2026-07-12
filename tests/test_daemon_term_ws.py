@@ -128,6 +128,49 @@ def test_viewer_is_reaped_on_disconnect_and_base_survives(env: DaemonEnv) -> Non
     assert tmux.has_session(env.socket, target) is True
 
 
+def test_malformed_control_frames_do_not_kill_the_connection(env: DaemonEnv) -> None:
+    target = tagged_cat_session(env)
+    client = make_client(env)
+
+    with client.websocket_connect(f"/ws/term/{target}", headers=HEADERS) as ws:
+        for junk in [
+            "5",
+            "null",
+            "[]",
+            '"resize"',
+            "{not json",
+            '{"type":"resize","cols":-1,"rows":9}',
+        ]:
+            ws.send_text(junk)
+        ws.send_bytes(b"still-alive\r")
+        recv_until(ws, b"still-alive")
+
+
+def test_depot_dev_tagged_session_is_viewable(env: DaemonEnv) -> None:
+    subprocess.run(
+        ["tmux", "-L", env.socket, "new-session", "-d", "-s", "dev-p--w", "cat"], check=True
+    )
+    subprocess.run(
+        ["tmux", "-L", env.socket, "set-option", "-t", "dev-p--w", "@depot_dev", "p--w"],
+        check=True,
+    )
+    client = make_client(env)
+
+    with client.websocket_connect("/ws/term/dev-p--w", headers=HEADERS) as ws:
+        ws.send_bytes(b"devcheck\r")
+        recv_until(ws, b"devcheck")
+
+
+def test_viewer_sessions_are_never_viewable(env: DaemonEnv) -> None:
+    tagged_cat_session(env)
+    tmux.new_viewer_session(env.socket, "view-manual", target="chat-e2e")
+    client = make_client(env)
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/term/view-manual", headers=HEADERS) as ws:
+            ws.receive_bytes()
+
+
 def test_harness_page_served_only_in_dev(env: DaemonEnv, tmp_path: Path) -> None:
     dev_client = make_client(env)
     assert dev_client.get("/dev/term.html").status_code == 200

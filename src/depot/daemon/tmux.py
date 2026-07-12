@@ -6,7 +6,8 @@ import subprocess
 
 
 def _run(socket: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["tmux", "-L", socket, *args], capture_output=True, text=True)
+    # timeout: a wedged tmux must never hang the daemon indefinitely
+    return subprocess.run(["tmux", "-L", socket, *args], capture_output=True, text=True, timeout=5)
 
 
 def server_alive(socket: str) -> bool:

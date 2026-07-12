@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import uuid
 from contextlib import asynccontextmanager, suppress
@@ -108,20 +109,27 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
 
     @app.websocket("/ws/term/{target}")
     async def term_ws(ws: WebSocket, target: str) -> None:
-        if not _viewable(env.socket, target):
+        if not await asyncio.to_thread(_viewable, env.socket, target):
             await ws.close(code=1008)
             return
         await ws.accept()
         viewer = f"view-{uuid.uuid4().hex[:8]}"
-        tmux.new_viewer_session(env.socket, viewer, target=target)
+        await asyncio.to_thread(tmux.new_viewer_session, env.socket, viewer, target)
         # The other end is xterm.js, whatever this process's own TERM says.
         bridge = PtyBridge(
             ["tmux", "-L", env.socket, "attach", "-t", viewer],
             env={**os.environ, "TERM": "xterm-256color"},
         )
         try:
+            # Re-check the tag: the validated target could have been killed and
+            # recreated untagged between validation and the grouping above.
+            if not await asyncio.to_thread(_viewable, env.socket, target):
+                await ws.close(code=1008)
+                return
             await bridge.start()
-            await _arm_destroy_unattached(env.socket, viewer)
+            if not await _arm_destroy_unattached(env.socket, viewer, bridge):
+                await ws.close(code=1011)
+                return
             pump = asyncio.create_task(_pump_output(bridge, ws))
             try:
                 await _pump_input(bridge, ws)
@@ -131,7 +139,7 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
                     await pump
         finally:
             await bridge.close()
-            tmux.kill_session(env.socket, viewer)
+            await asyncio.to_thread(tmux.kill_session, env.socket, viewer)
 
     if env.name == "dev":
 
@@ -153,24 +161,34 @@ def _viewable(socket: str, target: str) -> bool:
     return tmux.get_session_option(socket, target, "@depot_dev") is not None
 
 
-async def _arm_destroy_unattached(socket: str, viewer: str) -> None:
+async def _arm_destroy_unattached(socket: str, viewer: str, bridge: PtyBridge) -> bool:
     # Setting destroy-unattached before our pty client attaches would reap the
-    # viewer instantly, so wait for the attach to land first.
+    # viewer instantly, so wait for the attach to land first — and if it never
+    # does (dead child, timeout), fail the connection instead of arming anyway.
     for _ in range(100):
-        if tmux.session_attached_count(socket, viewer) > 0:
-            break
+        if await asyncio.to_thread(tmux.session_attached_count, socket, viewer) > 0:
+            await asyncio.to_thread(
+                tmux.set_session_option, socket, viewer, "destroy-unattached", "on"
+            )
+            return True
+        proc = bridge._proc
+        if proc is not None and proc.returncode is not None:
+            return False
         await asyncio.sleep(0.02)
-    tmux.set_session_option(socket, viewer, "destroy-unattached", "on")
+    return False
 
 
 async def _pump_output(bridge: PtyBridge, ws: WebSocket) -> None:
-    with suppress(Exception):
+    try:
         while True:
             data = await bridge.read()
             if data == b"":
                 break
             await ws.send_bytes(data)
         await ws.close()
+    except Exception as exc:  # client gone mid-send is routine; log the rest
+        if not isinstance(exc, (WebSocketDisconnect, RuntimeError)):
+            logging.getLogger(__name__).warning("term pump_output failed: %r", exc)
 
 
 async def _pump_input(bridge: PtyBridge, ws: WebSocket) -> None:
@@ -191,10 +209,9 @@ async def _pump_input(bridge: PtyBridge, ws: WebSocket) -> None:
 def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
     try:
         frame = json.loads(text)
-        if frame.get("type") == "resize":
-            cols, rows = int(frame["cols"]), int(frame["rows"])
-        else:
+        if not isinstance(frame, dict) or frame.get("type") != "resize":
             return
+        cols, rows = int(frame["cols"]), int(frame["rows"])
     except (ValueError, KeyError, TypeError):
         return
     if 1 <= cols <= 1000 and 1 <= rows <= 1000:

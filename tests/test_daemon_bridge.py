@@ -79,6 +79,18 @@ async def test_flood_is_bounded_and_lossless() -> None:
 
 
 @pytest.mark.asyncio
+async def test_write_and_resize_after_child_death_do_not_raise() -> None:
+    bridge = PtyBridge(["/bin/sh", "-c", "exit 0"])
+    await bridge.start()
+    try:
+        assert await read_all(bridge) is not None
+        bridge.write(b"into the void")
+        bridge.resize(cols=80, rows=24)
+    finally:
+        await bridge.close()
+
+
+@pytest.mark.asyncio
 async def test_close_kills_running_child() -> None:
     bridge = PtyBridge(["/bin/cat"])
     await bridge.start()

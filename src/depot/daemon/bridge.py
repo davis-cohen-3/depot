@@ -33,19 +33,23 @@ class PtyBridge:
         self._proc: asyncio.subprocess.Process | None = None
         self._paused = False
         self._eof = False
+        self._pending_in = b""
+        self._flushing = False
 
     async def start(self) -> None:
         self._master, slave = pty.openpty()
         os.set_blocking(self._master, False)
-        self._proc = await asyncio.create_subprocess_exec(
-            *self.cmd,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            start_new_session=True,
-            env=self.env,
-        )
-        os.close(slave)
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                *self.cmd,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                start_new_session=True,
+                env=self.env,
+            )
+        finally:
+            os.close(slave)
         asyncio.get_running_loop().add_reader(self._master, self._on_readable)
 
     def _on_readable(self) -> None:
@@ -71,20 +75,48 @@ class PtyBridge:
         return chunk
 
     def write(self, data: bytes) -> None:
-        os.write(self._master, data)
+        # A dead child makes the master fd raise EIO — treat like typing at EOF.
+        self._pending_in += data
+        self._flush_input()
+
+    def _flush_input(self) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            written = os.write(self._master, self._pending_in)
+            self._pending_in = self._pending_in[written:]
+        except BlockingIOError:
+            pass
+        except OSError:
+            self._pending_in = b""
+            return
+        if self._pending_in and not self._flushing:
+            self._flushing = True
+            loop.add_writer(self._master, self._on_writable)
+        elif not self._pending_in and self._flushing:
+            self._flushing = False
+            loop.remove_writer(self._master)
+
+    def _on_writable(self) -> None:
+        self._flush_input()
 
     def resize(self, cols: int, rows: int) -> None:
         winsize = struct.pack("HHHH", rows, cols, 0, 0)
-        fcntl.ioctl(self._master, termios.TIOCSWINSZ, winsize)
-        if self._proc is not None and self._proc.returncode is None:
-            # The child may lack a controlling tty, so deliver SIGWINCH ourselves.
-            os.kill(self._proc.pid, signal.SIGWINCH)
+        try:
+            fcntl.ioctl(self._master, termios.TIOCSWINSZ, winsize)
+            if self._proc is not None and self._proc.returncode is None:
+                # The child may lack a controlling tty, so deliver SIGWINCH ourselves.
+                os.kill(self._proc.pid, signal.SIGWINCH)
+        except (OSError, ProcessLookupError):
+            pass
 
     async def close(self) -> None:
         loop = asyncio.get_running_loop()
         if self._master >= 0:
             if not self._eof and not self._paused:
                 loop.remove_reader(self._master)
+            if self._flushing:
+                self._flushing = False
+                loop.remove_writer(self._master)
             os.close(self._master)
             self._master = -1
         if self._proc is not None and self._proc.returncode is None:
