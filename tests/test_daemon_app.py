@@ -9,18 +9,74 @@ from fastapi import WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+import yaml
+
 from depot.daemon import tmux
 from depot.daemon.app import create_app
 from depot.daemon.env import DaemonEnv
+from depot.daemon.store import Chat, Store
 
 
-def make_env(ts_host: str | None = None) -> DaemonEnv:
+def make_env(ts_host: str | None = None, state_dir: Path | None = None) -> DaemonEnv:
     return DaemonEnv(
         name="dev",
         socket=f"depot-test-{uuid.uuid4().hex[:8]}",
         port=33769,
-        state_dir=Path("/tmp/depot-test-state"),
+        state_dir=state_dir or Path("/tmp/depot-test-state"),
         ts_host=ts_host,
+    )
+
+
+def init_worktree(root: Path, name: str) -> Path:
+    path = root / name
+    path.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(path),
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "init",
+        ],
+        check=True,
+    )
+    return path
+
+
+def write_registry(tmp_path: Path, worktree_root: Path) -> Path:
+    registry = tmp_path / "projects.yaml"
+    registry.write_text(
+        yaml.safe_dump(
+            {
+                "projects": {
+                    "testproj": {
+                        "repo": str(tmp_path / "repo"),
+                        "worktree_root": str(worktree_root),
+                    }
+                }
+            }
+        )
+    )
+    return registry
+
+
+def tree_chat(chat_id: str, workspace: str, session: str) -> Chat:
+    return Chat(
+        id=chat_id,
+        project="testproj",
+        workspace=workspace,
+        profile="claude",
+        tmux_session=session,
+        created_at="2026-07-11T10:00:00+00:00",
+        closed_at=None,
     )
 
 
@@ -70,7 +126,8 @@ def test_foreign_host_is_rejected() -> None:
 
 def test_missing_origin_on_post_is_rejected() -> None:
     env = make_env()
-    app = create_app(env)
+    # no static mount — this test appends its own route after create_app
+    app = create_app(env, web_dist=Path("/nonexistent"))
 
     @app.post("/api/echo")
     def echo() -> dict[str, bool]:
@@ -110,7 +167,8 @@ def test_configured_ts_host_origin_and_host_pass() -> None:
 
 def test_websocket_handshake_with_foreign_origin_is_rejected() -> None:
     env = make_env()
-    app = create_app(env)
+    # no static mount — this test appends its own route after create_app
+    app = create_app(env, web_dist=Path("/nonexistent"))
 
     @app.websocket("/ws/echo")
     async def echo(ws: WebSocket) -> None:
@@ -136,6 +194,109 @@ def test_websocket_handshake_with_foreign_origin_is_rejected() -> None:
         "/ws/echo", headers={"Origin": f"http://localhost:{env.port}", **host}
     ) as ws:
         assert ws.receive_text() == "hi"
+
+
+def test_tree_joins_registry_worktrees_and_live_chats(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(tree_chat("uuid-live", "main", "chat-live"))
+    store.add_chat(tree_chat("uuid-dead", "main", "chat-dead"))
+    subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", "chat-live"], check=True)
+    subprocess.run(
+        ["tmux", "-L", env.socket, "set-option", "-t", "chat-live", "@depot_chat_id", "uuid-live"],
+        check=True,
+    )
+    try:
+        client = TestClient(
+            create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+        )
+
+        tree = client.get("/api/tree").json()
+
+        (project,) = tree["projects"]
+        assert project["name"] == "testproj"
+        (workspace,) = project["workspaces"]
+        assert workspace["name"] == "main"
+        assert workspace["branch"] == "main"
+        assert workspace["missing"] is False
+        chats = {c["id"]: c for c in workspace["chats"]}
+        assert chats["uuid-live"]["live"] is True
+        assert chats["uuid-dead"]["live"] is False
+        assert chats["uuid-live"]["state"] == "unknown"
+    finally:
+        subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+
+def test_tree_puts_orphan_chats_in_missing_workspace(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    Store(tmp_path / "depot.db").add_chat(tree_chat("uuid-orphan", "gone", "chat-orphan"))
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    tree = client.get("/api/tree").json()
+
+    (workspace,) = tree["projects"][0]["workspaces"]
+    assert workspace["name"] == "gone"
+    assert workspace["missing"] is True
+    assert workspace["chats"][0]["id"] == "uuid-orphan"
+    assert workspace["path"] is None
+    assert workspace["branch"] is None
+
+
+def test_tree_surfaces_adopted_chats_without_project(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    adopted = Chat(
+        id="uuid-adopted",
+        project="",
+        workspace="",
+        profile="",
+        tmux_session="chat-handmade",
+        created_at="2026-07-11T10:00:00+00:00",
+        closed_at=None,
+    )
+    Store(tmp_path / "depot.db").add_chat(adopted)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    tree = client.get("/api/tree").json()
+
+    assert tree["unassigned"][0]["id"] == "uuid-adopted"
+
+
+def test_lifespan_reconciles_manifest_at_boot(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(tree_chat("uuid-stale", "main", "chat-stale"))
+    try:
+        with make_client(env):
+            pass
+    finally:
+        subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+    (chat,) = store.all_chats()
+    assert chat.closed_at is not None
+
+
+def test_web_dist_is_served_when_present(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    assert "depot shell" in client.get("/").text
+    assert client.get("/api/health").status_code == 200
 
 
 def test_lifespan_boots_tmux_server_with_options() -> None:

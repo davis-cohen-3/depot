@@ -6,7 +6,8 @@ import subprocess
 
 
 def _run(socket: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["tmux", "-L", socket, *args], capture_output=True, text=True)
+    # timeout: a wedged tmux must never hang the daemon indefinitely
+    return subprocess.run(["tmux", "-L", socket, *args], capture_output=True, text=True, timeout=5)
 
 
 def server_alive(socket: str) -> bool:
@@ -26,6 +27,52 @@ def set_global_option(socket: str, option: str, value: str) -> None:
 def has_session(socket: str, name: str) -> bool:
     # "=" forces an exact match; bare -t does fnmatch/prefix matching.
     return _run(socket, "has-session", "-t", f"={name}").returncode == 0
+
+
+def get_session_option(socket: str, session: str, option: str) -> str | None:
+    # show-options/set-option/kill-session resolve bare -t EXACTLY in tmux 3.7
+    # (no prefix matching, and the "=" prefix is rejected here, unlike has-session).
+    result = _run(socket, "show-options", "-t", session, "-v", option)
+    if result.returncode != 0:
+        return None
+    return result.stdout.rstrip("\n") or None
+
+
+def new_viewer_session(socket: str, name: str, target: str) -> None:
+    # Grouped to the target so it mirrors content. destroy-unattached must NOT be
+    # set here: tmux reaps an unattached session the moment the option lands, so
+    # the caller sets it only after its pty client has attached.
+    _run(socket, "new-session", "-d", "-s", name, "-t", f"={target}")
+
+
+def set_session_option(socket: str, session: str, option: str, value: str) -> None:
+    _run(socket, "set-option", "-t", session, option, value)
+
+
+def kill_session(socket: str, name: str) -> None:
+    _run(socket, "kill-session", "-t", name)
+
+
+def session_attached_count(socket: str, session: str) -> int:
+    result = _run(socket, "display-message", "-p", "-t", session, "#{session_attached}")
+    if result.returncode != 0:
+        return 0
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return 0
+
+
+def session_chat_ids(socket: str) -> dict[str, str | None]:
+    """Every session on the socket -> its @depot_chat_id tag (None when untagged)."""
+    result = _run(socket, "list-sessions", "-F", "#{session_name}\t#{@depot_chat_id}")
+    if result.returncode != 0:
+        return {}
+    out: dict[str, str | None] = {}
+    for line in result.stdout.splitlines():
+        name, _, chat_id = line.partition("\t")
+        out[name] = chat_id or None
+    return out
 
 
 def list_sessions(socket: str) -> list[str]:

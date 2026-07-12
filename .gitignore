@@ -20,3 +20,4 @@ wheels/
 # Tool caches
 .pytest_cache/
 .ruff_cache/
+web/dist/

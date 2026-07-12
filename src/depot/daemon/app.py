@@ -2,25 +2,54 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import os
-from contextlib import asynccontextmanager
+import uuid
+from contextlib import asynccontextmanager, suppress
+from dataclasses import asdict
+from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.websockets import WebSocketDisconnect
 
+from depot import worktrees
+from depot.config import DEFAULT_CONFIG_PATH, load_projects
 from depot.daemon import tmux
+from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
+from depot.daemon.events import EventBus
 from depot.daemon.middleware import OriginHostGuard
+from depot.daemon.reconcile import reconcile
+from depot.daemon.store import Chat, Store
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
 
 
-def create_app(env: DaemonEnv) -> FastAPI:
+DEFAULT_WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+
+
+def create_app(
+    env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
+) -> FastAPI:
+    registry_path = projects_path or DEFAULT_CONFIG_PATH
+    dist = web_dist or DEFAULT_WEB_DIST
+    bus = EventBus()
+
+    def store() -> Store:
+        return Store(env.state_dir / "depot.db")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        env.state_dir.mkdir(parents=True, exist_ok=True)
         tmux.ensure_server(env.socket)
         for option, value in SERVER_OPTIONS:
             tmux.set_global_option(env.socket, option, value)
+        reconcile(store(), env.socket)
         yield
 
     app = FastAPI(lifespan=lifespan)
@@ -40,7 +69,202 @@ def create_app(env: DaemonEnv) -> FastAPI:
             "tmux_alive": tmux.server_alive(env.socket),
         }
 
+    @app.get("/api/tree")
+    def tree() -> dict[str, object]:
+        live_ids = {chat_id for chat_id in tmux.session_chat_ids(env.socket).values() if chat_id}
+        open_chats = store().open_chats()
+        registry = load_projects(registry_path)
+        known_projects = {project.name for project in registry}
+        # Adopted chats carry no project — surface them rather than dropping them.
+        unassigned = [chat for chat in open_chats if chat.project not in known_projects]
+        projects = []
+        for project in registry:
+            chats_by_workspace: dict[str, list[Chat]] = {}
+            for chat in open_chats:
+                if chat.project == project.name:
+                    chats_by_workspace.setdefault(chat.workspace, []).append(chat)
+            workspaces = []
+            for wt in worktrees.discover(project):
+                workspaces.append(
+                    {
+                        "name": wt.name,
+                        "path": str(wt.path),
+                        "branch": wt.branch,
+                        "dirty": wt.dirty,
+                        "ahead": wt.ahead,
+                        "behind": wt.behind,
+                        "missing": False,
+                        "chats": _chat_dicts(chats_by_workspace.pop(wt.name, []), live_ids),
+                    }
+                )
+            for name, chats in sorted(chats_by_workspace.items()):
+                # Open chats whose worktree vanished must stay visible in the tree.
+                workspaces.append(
+                    {
+                        "name": name,
+                        "path": None,
+                        "branch": None,
+                        "dirty": None,
+                        "ahead": None,
+                        "behind": None,
+                        "missing": True,
+                        "chats": _chat_dicts(chats, live_ids),
+                    }
+                )
+            projects.append(
+                {"name": project.name, "repo": str(project.repo), "workspaces": workspaces}
+            )
+        return {"projects": projects, "unassigned": _chat_dicts(unassigned, live_ids)}
+
+    @app.post("/api/refresh")
+    async def refresh() -> dict[str, bool]:
+        # async so publish touches the subscribers' asyncio queues on the loop
+        # thread — a sync handler would run in the threadpool.
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
+
+    @app.websocket("/ws/events")
+    async def events_ws(ws: WebSocket) -> None:
+        await ws.accept()
+        queue = bus.subscribe()
+        try:
+            sender = asyncio.create_task(_pump_events(queue, ws))
+            try:
+                while True:
+                    message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+            finally:
+                sender.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sender
+        finally:
+            bus.unsubscribe(queue)
+
+    @app.websocket("/ws/term/{target}")
+    async def term_ws(ws: WebSocket, target: str) -> None:
+        if not await asyncio.to_thread(_viewable, env.socket, target):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        viewer = f"view-{uuid.uuid4().hex[:8]}"
+        await asyncio.to_thread(tmux.new_viewer_session, env.socket, viewer, target)
+        # The other end is xterm.js, whatever this process's own TERM says.
+        bridge = PtyBridge(
+            ["tmux", "-L", env.socket, "attach", "-t", viewer],
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        try:
+            # Re-check the tag: the validated target could have been killed and
+            # recreated untagged between validation and the grouping above.
+            if not await asyncio.to_thread(_viewable, env.socket, target):
+                await ws.close(code=1008)
+                return
+            await bridge.start()
+            if not await _arm_destroy_unattached(env.socket, viewer, bridge):
+                await ws.close(code=1011)
+                return
+            pump = asyncio.create_task(_pump_output(bridge, ws))
+            try:
+                await _pump_input(bridge, ws)
+            finally:
+                pump.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pump
+        finally:
+            await bridge.close()
+            await asyncio.to_thread(tmux.kill_session, env.socket, viewer)
+
+    if env.name == "dev":
+
+        @app.get("/dev/term.html")
+        def term_page() -> HTMLResponse:
+            return HTMLResponse((Path(__file__).parent / "dev_term.html").read_text())
+
+    if dist.is_dir():
+        # Mounted last so /api and /ws routes always win.
+        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+
     return app
+
+
+def _viewable(socket: str, target: str) -> bool:
+    # Hotspot: this WS types keystrokes into the target — only sessions Depot
+    # tagged (@depot_chat_id chats, @depot_dev dev servers) may ever be attached.
+    tags = tmux.session_chat_ids(socket)
+    if target not in tags:
+        return False
+    if tags[target] is not None:
+        return True
+    return tmux.get_session_option(socket, target, "@depot_dev") is not None
+
+
+async def _pump_events(queue: asyncio.Queue[str], ws: WebSocket) -> None:
+    with suppress(Exception):
+        while True:
+            await ws.send_text(await queue.get())
+
+
+async def _arm_destroy_unattached(socket: str, viewer: str, bridge: PtyBridge) -> bool:
+    # Setting destroy-unattached before our pty client attaches would reap the
+    # viewer instantly, so wait for the attach to land first — and if it never
+    # does (dead child, timeout), fail the connection instead of arming anyway.
+    for _ in range(100):
+        if await asyncio.to_thread(tmux.session_attached_count, socket, viewer) > 0:
+            await asyncio.to_thread(
+                tmux.set_session_option, socket, viewer, "destroy-unattached", "on"
+            )
+            return True
+        proc = bridge._proc
+        if proc is not None and proc.returncode is not None:
+            return False
+        await asyncio.sleep(0.02)
+    return False
+
+
+async def _pump_output(bridge: PtyBridge, ws: WebSocket) -> None:
+    try:
+        while True:
+            data = await bridge.read()
+            if data == b"":
+                break
+            await ws.send_bytes(data)
+        await ws.close()
+    except Exception as exc:  # client gone mid-send is routine; log the rest
+        if not isinstance(exc, (WebSocketDisconnect, RuntimeError)):
+            logging.getLogger(__name__).warning("term pump_output failed: %r", exc)
+
+
+async def _pump_input(bridge: PtyBridge, ws: WebSocket) -> None:
+    with suppress(WebSocketDisconnect):
+        while True:
+            message = await ws.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            data = message.get("bytes")
+            if data:
+                bridge.write(data)
+                continue
+            text = message.get("text")
+            if text:
+                _apply_control_frame(bridge, text)
+
+
+def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
+    try:
+        frame = json.loads(text)
+        if not isinstance(frame, dict) or frame.get("type") != "resize":
+            return
+        cols, rows = int(frame["cols"]), int(frame["rows"])
+    except (ValueError, KeyError, TypeError):
+        return
+    if 1 <= cols <= 1000 and 1 <= rows <= 1000:
+        bridge.resize(cols=cols, rows=rows)
+
+
+def _chat_dicts(chats: list[Chat], live_ids: set[str]) -> list[dict[str, object]]:
+    # state is static until the classifier lands (task 06)
+    return [{**asdict(chat), "live": chat.id in live_ids, "state": "unknown"} for chat in chats]
 
 
 def create_default_app() -> FastAPI:
