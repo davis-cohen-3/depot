@@ -30,6 +30,8 @@ def launch_chat(
     prompt: str,
     now: str,
 ) -> tuple[Chat | None, str]:
+    if "\x00" in prompt:
+        return None, "prompt contains a null byte"
     command = render_command(profile, prompt)
     if not command:
         return None, f"profile {profile.name!r} renders an empty launch command"

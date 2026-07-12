@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
@@ -41,7 +41,9 @@ class LaunchRequest(BaseModel):
     project: str
     workspace: str
     profile: str
-    prompt: str = ""
+    # Bounded: the prompt is seeded into a shell arg (arg mode) or typed into a
+    # live session later (send_keys, task 06) — neither wants an unbounded blob.
+    prompt: str = Field(default="", max_length=16384)
 
 
 def create_app(

@@ -34,6 +34,38 @@ class Project:
 
 
 SEED_MODES = ("arg", "send_keys")
+PROMPT = "{prompt}"
+
+
+def _prompt_positions_are_unquoted(template: str) -> bool:
+    # A seeded prompt is shlex.quote()'d into {prompt}; that is shell-safe ONLY in
+    # an unquoted position. A template that wraps {prompt} in quotes (e.g.
+    # `claude "{prompt}"`) inverts the quoting into an injection vector, so every
+    # occurrence must sit outside single/double quotes.
+    i, n = 0, len(template)
+    in_single = in_double = False
+    while i < n:
+        if template.startswith(PROMPT, i):
+            if in_single or in_double:
+                return False
+            i += len(PROMPT)
+            continue
+        ch = template[i]
+        if in_single:
+            in_single = ch != "'"
+        elif in_double:
+            if ch == "\\":
+                i += 1
+            else:
+                in_double = ch != '"'
+        elif ch == "\\":
+            i += 1
+        elif ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        i += 1
+    return True
 
 
 @dataclass(frozen=True)
@@ -52,9 +84,14 @@ class Profile:
             raise ValueError(
                 f"profile {name!r}: seed_via must be one of {SEED_MODES}, got {seed_via!r}"
             )
-        if seed_via == "send_keys" and "{prompt}" in launch:
+        if seed_via == "send_keys" and PROMPT in launch:
             raise ValueError(
                 f"profile {name!r}: send_keys profiles launch bare — remove {{prompt}}"
+            )
+        if seed_via == "arg" and not _prompt_positions_are_unquoted(launch):
+            raise ValueError(
+                f"profile {name!r}: {{prompt}} must sit in an unquoted position — the seeded "
+                f"prompt is already shell-quoted, and wrapping it in quotes reopens shell injection"
             )
         return cls(name=name, launch=launch, seed_via=seed_via)
 

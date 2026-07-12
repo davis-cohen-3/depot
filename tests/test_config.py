@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from depot.config import Profile, load_profiles, load_projects, Project
 
@@ -84,6 +85,40 @@ def test_invalid_seed_via_is_rejected(tmp_path: Path) -> None:
     path = write_config(tmp_path, "profiles:\n  bad:\n    launch: x\n    seed_via: telepathy\n")
 
     with pytest.raises(ValueError, match="telepathy"):
+        load_profiles(path)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "claude {prompt}",
+        "claude --resume {prompt}",
+        "claude {prompt} --json",
+        "claude",
+        "run {prompt} && done {prompt}",
+    ],
+)
+def test_arg_template_with_unquoted_prompt_is_accepted(tmp_path: Path, template: str) -> None:
+    path = write_config(tmp_path, yaml.safe_dump({"profiles": {"p": {"launch": template}}}))
+
+    assert load_profiles(path)["p"].launch == template
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        'claude "{prompt}"',
+        "claude '{prompt}'",
+        'claude "prefix {prompt} suffix"',
+        "claude 'a {prompt} b'",
+        'claude "{prompt}',
+        'claude \\{prompt} "{prompt}"',
+    ],
+)
+def test_arg_template_with_quoted_prompt_is_rejected(tmp_path: Path, template: str) -> None:
+    path = write_config(tmp_path, yaml.safe_dump({"profiles": {"bad": {"launch": template}}}))
+
+    with pytest.raises(ValueError, match="unquoted"):
         load_profiles(path)
 
 

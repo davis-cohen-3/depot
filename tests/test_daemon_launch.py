@@ -156,6 +156,16 @@ def test_launch_send_keys_mode_stores_pending_seed(socket: str, tmp_path: Path) 
     assert tmux.has_session(socket, chat.tmux_session) is True
 
 
+def test_launch_rejects_nul_byte_prompt_without_raising(socket: str, tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    chat, error = do_launch(store, socket, tmp_path, arg_profile("sleep 30"), prompt="a\x00b")
+
+    assert chat is None
+    assert "null" in error.lower()
+    assert store.open_chats() == []
+
+
 def test_launch_failure_leaves_no_manifest_row(socket: str, tmp_path: Path) -> None:
     store = Store(tmp_path / "depot.db")
 
