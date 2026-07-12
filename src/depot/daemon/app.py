@@ -14,6 +14,7 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
@@ -21,6 +22,7 @@ from depot.config import DEFAULT_CONFIG_PATH, load_projects
 from depot.daemon import tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
+from depot.daemon.events import EventBus
 from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.reconcile import reconcile
 from depot.daemon.store import Chat, Store
@@ -28,8 +30,15 @@ from depot.daemon.store import Chat, Store
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
 
 
-def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
+DEFAULT_WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+
+
+def create_app(
+    env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
+) -> FastAPI:
     registry_path = projects_path or DEFAULT_CONFIG_PATH
+    dist = web_dist or DEFAULT_WEB_DIST
+    bus = EventBus()
 
     def store() -> Store:
         return Store(env.state_dir / "depot.db")
@@ -107,6 +116,31 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
             )
         return {"projects": projects, "unassigned": _chat_dicts(unassigned, live_ids)}
 
+    @app.post("/api/refresh")
+    async def refresh() -> dict[str, bool]:
+        # async so publish touches the subscribers' asyncio queues on the loop
+        # thread — a sync handler would run in the threadpool.
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
+
+    @app.websocket("/ws/events")
+    async def events_ws(ws: WebSocket) -> None:
+        await ws.accept()
+        queue = bus.subscribe()
+        try:
+            sender = asyncio.create_task(_pump_events(queue, ws))
+            try:
+                while True:
+                    message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+            finally:
+                sender.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sender
+        finally:
+            bus.unsubscribe(queue)
+
     @app.websocket("/ws/term/{target}")
     async def term_ws(ws: WebSocket, target: str) -> None:
         if not await asyncio.to_thread(_viewable, env.socket, target):
@@ -147,6 +181,10 @@ def create_app(env: DaemonEnv, projects_path: Path | None = None) -> FastAPI:
         def term_page() -> HTMLResponse:
             return HTMLResponse((Path(__file__).parent / "dev_term.html").read_text())
 
+    if dist.is_dir():
+        # Mounted last so /api and /ws routes always win.
+        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+
     return app
 
 
@@ -159,6 +197,12 @@ def _viewable(socket: str, target: str) -> bool:
     if tags[target] is not None:
         return True
     return tmux.get_session_option(socket, target, "@depot_dev") is not None
+
+
+async def _pump_events(queue: asyncio.Queue[str], ws: WebSocket) -> None:
+    with suppress(Exception):
+        while True:
+            await ws.send_text(await queue.get())
 
 
 async def _arm_destroy_unattached(socket: str, viewer: str, bridge: PtyBridge) -> bool:
@@ -219,7 +263,8 @@ def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
 
 
 def _chat_dicts(chats: list[Chat], live_ids: set[str]) -> list[dict[str, object]]:
-    return [{**asdict(chat), "live": chat.id in live_ids} for chat in chats]
+    # state is static until the classifier lands (task 06)
+    return [{**asdict(chat), "live": chat.id in live_ids, "state": "unknown"} for chat in chats]
 
 
 def create_default_app() -> FastAPI:

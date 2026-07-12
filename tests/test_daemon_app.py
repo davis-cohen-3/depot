@@ -126,7 +126,8 @@ def test_foreign_host_is_rejected() -> None:
 
 def test_missing_origin_on_post_is_rejected() -> None:
     env = make_env()
-    app = create_app(env)
+    # no static mount — this test appends its own route after create_app
+    app = create_app(env, web_dist=Path("/nonexistent"))
 
     @app.post("/api/echo")
     def echo() -> dict[str, bool]:
@@ -166,7 +167,8 @@ def test_configured_ts_host_origin_and_host_pass() -> None:
 
 def test_websocket_handshake_with_foreign_origin_is_rejected() -> None:
     env = make_env()
-    app = create_app(env)
+    # no static mount — this test appends its own route after create_app
+    app = create_app(env, web_dist=Path("/nonexistent"))
 
     @app.websocket("/ws/echo")
     async def echo(ws: WebSocket) -> None:
@@ -223,6 +225,7 @@ def test_tree_joins_registry_worktrees_and_live_chats(tmp_path: Path) -> None:
         chats = {c["id"]: c for c in workspace["chats"]}
         assert chats["uuid-live"]["live"] is True
         assert chats["uuid-dead"]["live"] is False
+        assert chats["uuid-live"]["state"] == "unknown"
     finally:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
@@ -283,6 +286,17 @@ def test_lifespan_reconciles_manifest_at_boot(tmp_path: Path) -> None:
 
     (chat,) = store.all_chats()
     assert chat.closed_at is not None
+
+
+def test_web_dist_is_served_when_present(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    assert "depot shell" in client.get("/").text
+    assert client.get("/api/health").status_code == 200
 
 
 def test_lifespan_boots_tmux_server_with_options() -> None:
