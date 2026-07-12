@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS chats (
 );
 CREATE TABLE IF NOT EXISTS transitions (chat_id TEXT NOT NULL, state TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notified (chat_id TEXT NOT NULL, state TEXT NOT NULL, sent_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pending_seeds (chat_id TEXT PRIMARY KEY, prompt TEXT NOT NULL);
 """
 
 
@@ -68,6 +69,27 @@ class Store:
                 "UPDATE chats SET closed_at = NULL, tmux_session = ? WHERE id = ?",
                 (tmux_session, chat_id),
             )
+
+    def get_chat(self, chat_id: str) -> Chat | None:
+        columns = ", ".join(field.name for field in fields(Chat))
+        with self._connect() as conn:
+            row = conn.execute(f"SELECT {columns} FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return Chat(*row) if row else None
+
+    def set_pending_seed(self, chat_id: str, prompt: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_seeds (chat_id, prompt) VALUES (?, ?)"
+                " ON CONFLICT (chat_id) DO UPDATE SET prompt = excluded.prompt",
+                (chat_id, prompt),
+            )
+
+    def pending_seed(self, chat_id: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT prompt FROM pending_seeds WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+        return row[0] if row else None
 
     def open_chats(self) -> list[Chat]:
         return self._select("WHERE closed_at IS NULL")

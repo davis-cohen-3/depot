@@ -45,6 +45,16 @@ def new_viewer_session(socket: str, name: str, target: str) -> None:
     _run(socket, "new-session", "-d", "-s", name, "-t", f"={target}")
 
 
+def new_chat_session(
+    socket: str, name: str, cwd: str, command: str, env_vars: dict[str, str]
+) -> tuple[bool, str]:
+    args = ["new-session", "-d", "-s", name, "-c", cwd]
+    for key, value in env_vars.items():
+        args += ["-e", f"{key}={value}"]
+    result = _run(socket, *args, command)
+    return result.returncode == 0, result.stderr.strip()
+
+
 def set_session_option(socket: str, session: str, option: str, value: str) -> None:
     _run(socket, "set-option", "-t", session, option, value)
 

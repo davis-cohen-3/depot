@@ -1,4 +1,14 @@
 # Depot project registry. Real copy lives at ~/.config/depot/projects.yaml (gitignored — local machine paths).
+
+# Session profiles: how Depot launches a chat. `launch` is a shell command template; a seeded
+# prompt is shell-quoted into {prompt} (seed_via: arg). CLIs with no prompt argument use
+# seed_via: send_keys — the chat launches bare and the prompt is typed in once the session is
+# ready (readiness gating lands with the state classifier).
+profiles:
+  claude:
+    launch: claude {prompt}
+    seed_via: arg
+
 projects:
   smoke-screen:
     repo: ~/smoke/code/smoke-screen
