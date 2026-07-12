@@ -1,10 +1,16 @@
 # No typecheck step: no typechecker is configured yet (code is fully type-hinted but
 # unenforced) — add mypy/pyright + a `typecheck` step as a deliberate decision, not mechanically.
-GATE_STEPS  = format lint test
-SETUP_STEPS = deps
+GATE_STEPS  = format lint test web-check
+SETUP_STEPS = deps web-deps
 
 deps:
 	uv sync
+
+web-deps:
+	cd web && npm install
+
+web-check:
+	cd web && npm run format && npm run lint && npm run typecheck && npx vitest run && npm run build
 
 format:
 	uv run ruff format --check src tests
