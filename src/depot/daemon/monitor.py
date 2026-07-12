@@ -25,6 +25,7 @@ from depot.daemon.notify import build_notification, post_ntfy
 from depot.daemon.store import Store
 
 _ATTENTION = ("needs-input", "done")
+_QUIET_STATES = ("needs-input", "idle")
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +105,9 @@ class Monitor:
         state = self.tmux.pane_state(self.env.socket, session)
         if state is None:
             return []
-        tail, last_output_at = self._output_signal(session)
+        latest = store.latest_transition(chat_id)
+        prior_state = latest[0] if latest else None
+        tail, last_output_at = self._output_signal(session, prior_state)
         computed = classify(
             pane_dead=state.dead,
             exit_status=state.exit_status,
@@ -116,7 +119,6 @@ class Monitor:
         )
 
         events: list[dict[str, object]] = []
-        latest = store.latest_transition(chat_id)
         if latest is None or latest[0] != computed:
             at = self.now_iso()
             store.record_transition(chat_id, computed, at)
@@ -131,6 +133,9 @@ class Monitor:
                 self.tmux.send_keys(self.env.socket, session, pending)
                 store.clear_pending_seed(chat_id)
                 seeded = True  # the seed IS the input — don't page the user for it
+                # Populate the debounce key so the next tick (still needs-input, same
+                # transition) doesn't fire a push the seed already answered.
+                store.mark_notified(chat_id, computed, at)
 
         if not seeded and computed in _ATTENTION and self.env.ntfy_topic:
             if not store.was_notified(chat_id, computed, at):
@@ -145,13 +150,18 @@ class Monitor:
                     store.mark_notified(chat_id, computed, at)
         return events
 
-    def _output_signal(self, session: str) -> tuple[str, float | None]:
+    def _output_signal(self, session: str, prior_state: str | None) -> tuple[str, float | None]:
         tail = self.read_output(session)
         now = self.monotonic()
         prev = self._output_seen.get(session)
         if prev is None:
-            self._output_seen[session] = (tail, now)
-            return tail, None  # first sight — no idle history yet
+            # First sight (also every daemon restart — this map is in-memory). Seed the idle
+            # clock from the PERSISTED state so a restart re-derives a parked state instead of
+            # manufacturing a `running` blip + a duplicate notification: if the chat was last
+            # quiet (needs-input/idle), treat it as already-quiet; otherwise assume just-active.
+            seed = now - self.idle_seconds if prior_state in _QUIET_STATES else now
+            self._output_seen[session] = (tail, seed)
+            return tail, seed
         prev_tail, last_grow = prev
         if tail != prev_tail:
             last_grow = now

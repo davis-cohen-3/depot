@@ -156,6 +156,20 @@ def test_launch_send_keys_mode_stores_pending_seed(socket: str, tmp_path: Path) 
     assert tmux.has_session(socket, chat.tmux_session) is True
 
 
+def test_send_keys_seed_is_stripped_of_control_bytes(socket: str, tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    profile = Profile(name="codex", launch="sleep 30", seed_via="send_keys")
+    # embedded CR/newline would submit extra lines; ESC/Ctrl bytes would drive the agent's TUI
+    hostile = "ask a question\r\nrm -rf ~\rthen\x1b[Dmore\x03"
+
+    chat, error = do_launch(store, socket, tmp_path, profile, prompt=hostile)
+
+    assert error == "" and chat is not None
+    seed = store.pending_seed(chat.id)
+    assert "\r" not in seed and "\n" not in seed and "\x1b" not in seed and "\x03" not in seed
+    assert seed == "ask a question rm -rf ~ then[Dmore"
+
+
 def test_launch_rejects_nul_byte_prompt_without_raising(socket: str, tmp_path: Path) -> None:
     store = Store(tmp_path / "depot.db")
 

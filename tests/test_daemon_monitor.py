@@ -75,6 +75,33 @@ def make_monitor(tmp_path, tmux, *, ntfy_topic=None, outputs=None, posts=None, c
     )
 
 
+def test_restart_does_not_renotify_a_chat_parked_at_needs_input(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(chat("c1", "claude", "chat-1"))
+    # pre-restart state: parked at needs-input, already pushed once
+    store.record_transition("c1", "needs-input", "t-old")
+    store.mark_notified("c1", "needs-input", "t-old")
+    tmux = FakeTmux({"chat-1": "c1"}, {"chat-1": alive()})
+    posts: list = []
+    # a FRESH Monitor (empty _output_seen) is exactly the post-restart condition
+    monitor = Monitor(
+        env_for(tmp_path, "secret"),
+        registry(tmp_path),
+        tmux=tmux,
+        notify_post=lambda s, t, n: posts.append(n) or True,
+        read_output=lambda session: "? for shortcuts",
+        monotonic=lambda: 0.0,
+        now_iso=lambda: "t-new",
+        idle_seconds=10.0,
+    )
+
+    events = monitor.tick()
+
+    assert posts == []  # no duplicate push for a state already notified before restart
+    assert events == []  # no spurious `running` blip transition
+    assert store.latest_transition("c1") == ("needs-input", "t-old")
+
+
 def test_non_agent_sessions_are_never_classified(tmp_path: Path) -> None:
     store = Store(tmp_path / "depot.db")
     store.add_chat(chat("c-shell", "shell", "chat-shell"))
@@ -153,7 +180,7 @@ def test_pending_seed_injected_on_needs_input_and_not_notified(tmp_path: Path) -
     posts: list = []
     # two monotonic reads per tick (_output_signal, then classify); advance far past the
     # idle threshold on the second tick so the quiet+prompt state resolves to needs-input.
-    clock = iter([0.0, 0.0, 100.0, 100.0])
+    clock = iter([0.0, 0.0, 100.0, 100.0, 100.0, 100.0])
     monitor = Monitor(
         env_for(tmp_path, "secret"),
         registry(tmp_path),
@@ -167,7 +194,8 @@ def test_pending_seed_injected_on_needs_input_and_not_notified(tmp_path: Path) -
 
     monitor.tick()  # first sight: last_output_at=None -> running, no seed
     monitor.tick()  # now quiet + prompt -> needs-input -> seed injected
+    monitor.tick()  # STILL needs-input, seed gone: must NOT fire a spurious push
 
     assert tmux.sent == [("chat-1", "do the thing")]
     assert store.pending_seed("c1") is None
-    assert posts == []  # seeding its own input must not page the user
+    assert posts == []  # seeding its own input must not page the user, now or next tick
