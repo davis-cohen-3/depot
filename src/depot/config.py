@@ -73,6 +73,7 @@ class Profile:
     name: str
     launch: str
     seed_via: str = "arg"
+    agent: bool = True
 
     @classmethod
     def from_dict(cls, name: str, data: dict) -> "Profile":
@@ -93,7 +94,7 @@ class Profile:
                 f"profile {name!r}: {{prompt}} must sit in an unquoted position — the seeded "
                 f"prompt is already shell-quoted, and wrapping it in quotes reopens shell injection"
             )
-        return cls(name=name, launch=launch, seed_via=seed_via)
+        return cls(name=name, launch=launch, seed_via=seed_via, agent=bool(data.get("agent", True)))
 
 
 def load_profiles(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Profile]:

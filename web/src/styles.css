@@ -194,6 +194,27 @@ body {
   margin-right: 6px;
 }
 
+.state-dot[data-state='running'] {
+  background: var(--live);
+}
+
+.state-dot[data-state='idle'] {
+  background: #d29922;
+}
+
+.state-dot[data-state='needs-input'] {
+  background: #f0883e;
+  box-shadow: 0 0 0 2px rgba(240, 136, 62, 0.3);
+}
+
+.state-dot[data-state='done'] {
+  background: var(--accent);
+}
+
+.state-dot[data-state='crashed'] {
+  background: var(--dead);
+}
+
 .grid {
   display: grid;
   gap: 1px;

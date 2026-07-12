@@ -81,6 +81,23 @@ def test_seed_via_defaults_to_arg(tmp_path: Path) -> None:
     assert load_profiles(path)["claude"].seed_via == "arg"
 
 
+def test_agent_defaults_to_true_and_can_be_disabled(tmp_path: Path) -> None:
+    path = write_config(
+        tmp_path,
+        "profiles:\n"
+        "  claude:\n"
+        "    launch: claude {prompt}\n"
+        "  shell:\n"
+        "    launch: zsh\n"
+        "    agent: false\n",
+    )
+
+    profiles = load_profiles(path)
+
+    assert profiles["claude"].agent is True
+    assert profiles["shell"].agent is False
+
+
 def test_invalid_seed_via_is_rejected(tmp_path: Path) -> None:
     path = write_config(tmp_path, "profiles:\n  bad:\n    launch: x\n    seed_via: telepathy\n")
 

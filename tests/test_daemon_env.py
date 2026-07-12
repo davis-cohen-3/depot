@@ -51,3 +51,19 @@ def test_ts_host_joins_allowlists() -> None:
     assert "https://mac.tail1234.ts.net" in env.allowed_origins
     assert "mac.tail1234.ts.net" in env.allowed_hosts
     assert "http://localhost:33768" in env.allowed_origins
+
+
+def test_ntfy_defaults_to_disabled_with_hosted_server() -> None:
+    env = resolve_env({})
+
+    assert env.ntfy_topic is None
+    assert env.ntfy_server == "https://ntfy.sh"
+
+
+def test_ntfy_topic_and_server_come_from_env() -> None:
+    env = resolve_env(
+        {"DEPOT_NTFY_TOPIC": "depot-secret-abc", "DEPOT_NTFY_SERVER": "https://push.example"}
+    )
+
+    assert env.ntfy_topic == "depot-secret-abc"
+    assert env.ntfy_server == "https://push.example"

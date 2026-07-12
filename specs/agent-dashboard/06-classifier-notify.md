@@ -20,8 +20,17 @@ formalizes — are never classified and never notified on (a shell at its prompt
 `needs-input`). Chats with an unknown/empty profile (adopted sessions) are skipped too. This
 flag is added here because the classifier is the first consumer; 08 surfaces it in the UI.
 
-Per tracked session: `pipe-pane -o` streams output to `<state-dir>/logs/<session>.log`; the
-classifier consumes the stream **layered**: tmux process state (`pane_dead`,
+**Pattern source (revised 2026-07-12, verified):** the `pipe-pane` byte stream does NOT reliably
+carry a full-screen TUI's current prompt — claude draws `? for shortcuts`, then later bytes
+(its own tmux-detection hints) overwrite that screen line in the stream, so whether the footer is
+in the recent log is timing-dependent. The **rendered pane** (`capture-pane -p`) always reflects
+the current screen. So classification reads `capture-pane` (content-diff across ticks = activity
+for the idle timer; content-match = the prompt pattern); `pipe-pane -o` still runs as the
+persisted transcript sink. This is NOT the "repeated capture-pane polling" the cockpit warned
+against (that was about the transcript mechanism) — it's one cheap point-in-time read per tick.
+
+Per tracked session: `pipe-pane -o` streams output to `<state-dir>/logs/<session>.log` (transcript
+sink); the classifier is **layered**: tmux process state (`pane_dead`,
 `#{pane_current_command}`) is authoritative for `done`/`crashed`; output patterns classify live
 panes only (per-profile prompt-idle patterns, e.g. Claude Code's rest prompt; no output for N
 seconds while alive → `idle`/`stuck`). Thresholds and pattern lists are named constants /

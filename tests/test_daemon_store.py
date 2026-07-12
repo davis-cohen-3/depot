@@ -88,6 +88,46 @@ def test_pending_seed_round_trips_and_defaults_to_none(tmp_path: Path) -> None:
     assert store.pending_seed("no-such-chat") is None
 
 
+def test_clear_pending_seed_removes_it(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.set_pending_seed("c1", "seed")
+
+    store.clear_pending_seed("c1")
+
+    assert store.pending_seed("c1") is None
+
+
+def test_latest_transition_is_none_then_most_recent(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    assert store.latest_transition("c1") is None
+
+    store.record_transition("c1", "running", "2026-07-12T10:00:00+00:00")
+    store.record_transition("c1", "needs-input", "2026-07-12T10:00:05+00:00")
+
+    assert store.latest_transition("c1") == ("needs-input", "2026-07-12T10:00:05+00:00")
+
+
+def test_transitions_are_isolated_per_chat(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.record_transition("c1", "running", "2026-07-12T10:00:00+00:00")
+    store.record_transition("c2", "done", "2026-07-12T10:00:01+00:00")
+
+    assert store.latest_transition("c1") == ("running", "2026-07-12T10:00:00+00:00")
+
+
+def test_notify_debounce_is_keyed_by_chat_state_and_time(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    assert store.was_notified("c1", "needs-input", "t1") is False
+
+    store.mark_notified("c1", "needs-input", "t1")
+
+    assert store.was_notified("c1", "needs-input", "t1") is True
+    # a later transition into the same state (different at) is NOT yet notified
+    assert store.was_notified("c1", "needs-input", "t2") is False
+
+
 def test_pending_seed_survives_store_reopen_on_existing_db(tmp_path: Path) -> None:
     db = tmp_path / "depot.db"
     first = Store(db)

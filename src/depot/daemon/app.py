@@ -28,6 +28,7 @@ from depot.daemon.env import DaemonEnv, resolve_env
 from depot.daemon.events import EventBus
 from depot.daemon.launch import launch_chat
 from depot.daemon.middleware import OriginHostGuard
+from depot.daemon.monitor import Monitor
 from depot.daemon.reconcile import reconcile
 from depot.daemon.store import Chat, Store
 
@@ -63,7 +64,13 @@ def create_app(
         for option, value in SERVER_OPTIONS:
             tmux.set_global_option(env.socket, option, value)
         reconcile(store(), env.socket)
-        yield
+        monitor_task = asyncio.create_task(Monitor(env, registry_path).run(bus))
+        try:
+            yield
+        finally:
+            monitor_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor_task
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(
@@ -85,7 +92,12 @@ def create_app(
     @app.get("/api/tree")
     def tree() -> dict[str, object]:
         live_ids = {chat_id for chat_id in tmux.session_chat_ids(env.socket).values() if chat_id}
-        open_chats = store().open_chats()
+        manifest = store()
+        open_chats = manifest.open_chats()
+        states = {
+            chat.id: (t[0] if (t := manifest.latest_transition(chat.id)) else "unknown")
+            for chat in open_chats
+        }
         registry = load_projects(registry_path)
         known_projects = {project.name for project in registry}
         # Adopted chats carry no project — surface them rather than dropping them.
@@ -107,7 +119,7 @@ def create_app(
                         "ahead": wt.ahead,
                         "behind": wt.behind,
                         "missing": False,
-                        "chats": _chat_dicts(chats_by_workspace.pop(wt.name, []), live_ids),
+                        "chats": _chat_dicts(chats_by_workspace.pop(wt.name, []), live_ids, states),
                     }
                 )
             for name, chats in sorted(chats_by_workspace.items()):
@@ -121,7 +133,7 @@ def create_app(
                         "ahead": None,
                         "behind": None,
                         "missing": True,
-                        "chats": _chat_dicts(chats, live_ids),
+                        "chats": _chat_dicts(chats, live_ids, states),
                     }
                 )
             projects.append(
@@ -129,7 +141,7 @@ def create_app(
             )
         return {
             "projects": projects,
-            "unassigned": _chat_dicts(unassigned, live_ids),
+            "unassigned": _chat_dicts(unassigned, live_ids, states),
             "profiles": sorted(load_profiles(registry_path)),
         }
 
@@ -330,9 +342,13 @@ def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
         bridge.resize(cols=cols, rows=rows)
 
 
-def _chat_dicts(chats: list[Chat], live_ids: set[str]) -> list[dict[str, object]]:
-    # state is static until the classifier lands (task 06)
-    return [{**asdict(chat), "live": chat.id in live_ids, "state": "unknown"} for chat in chats]
+def _chat_dicts(
+    chats: list[Chat], live_ids: set[str], states: dict[str, str]
+) -> list[dict[str, object]]:
+    return [
+        {**asdict(chat), "live": chat.id in live_ids, "state": states.get(chat.id, "unknown")}
+        for chat in chats
+    ]
 
 
 def create_default_app() -> FastAPI:

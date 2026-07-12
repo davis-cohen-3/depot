@@ -91,6 +91,40 @@ class Store:
             ).fetchone()
         return row[0] if row else None
 
+    def clear_pending_seed(self, chat_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pending_seeds WHERE chat_id = ?", (chat_id,))
+
+    def record_transition(self, chat_id: str, state: str, at: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO transitions (chat_id, state, at) VALUES (?, ?, ?)",
+                (chat_id, state, at),
+            )
+
+    def latest_transition(self, chat_id: str) -> tuple[str, str] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT state, at FROM transitions WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1",
+                (chat_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def mark_notified(self, chat_id: str, state: str, at: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO notified (chat_id, state, sent_at) VALUES (?, ?, ?)",
+                (chat_id, state, at),
+            )
+
+    def was_notified(self, chat_id: str, state: str, at: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM notified WHERE chat_id = ? AND state = ? AND sent_at = ?",
+                (chat_id, state, at),
+            ).fetchone()
+        return row is not None
+
     def open_chats(self) -> list[Chat]:
         return self._select("WHERE closed_at IS NULL")
 
