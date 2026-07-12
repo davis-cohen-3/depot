@@ -12,17 +12,21 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, WebSocket
+from datetime import datetime, timezone
+
+from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
-from depot.config import DEFAULT_CONFIG_PATH, load_projects
+from depot.config import DEFAULT_CONFIG_PATH, load_profiles, load_projects
 from depot.daemon import tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
 from depot.daemon.events import EventBus
+from depot.daemon.launch import launch_chat
 from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.reconcile import reconcile
 from depot.daemon.store import Chat, Store
@@ -31,6 +35,15 @@ SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
 
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+
+
+class LaunchRequest(BaseModel):
+    project: str
+    workspace: str
+    profile: str
+    # Bounded: the prompt is seeded into a shell arg (arg mode) or typed into a
+    # live session later (send_keys, task 06) — neither wants an unbounded blob.
+    prompt: str = Field(default="", max_length=16384)
 
 
 def create_app(
@@ -114,7 +127,62 @@ def create_app(
             projects.append(
                 {"name": project.name, "repo": str(project.repo), "workspaces": workspaces}
             )
-        return {"projects": projects, "unassigned": _chat_dicts(unassigned, live_ids)}
+        return {
+            "projects": projects,
+            "unassigned": _chat_dicts(unassigned, live_ids),
+            "profiles": sorted(load_profiles(registry_path)),
+        }
+
+    @app.post("/api/chats", status_code=201)
+    async def launch(body: LaunchRequest) -> dict[str, object]:
+        def blocking_launch() -> Chat:
+            project = next(
+                (p for p in load_projects(registry_path) if p.name == body.project), None
+            )
+            if project is None:
+                raise HTTPException(404, f"unknown project {body.project!r}")
+            profile = load_profiles(registry_path).get(body.profile)
+            if profile is None:
+                raise HTTPException(404, f"unknown profile {body.profile!r}")
+            wt = next((w for w in worktrees.discover(project) if w.name == body.workspace), None)
+            if wt is None:
+                raise HTTPException(404, f"unknown workspace {body.workspace!r}")
+            chat, error = launch_chat(
+                store(),
+                env.socket,
+                project=project.name,
+                workspace=wt.name,
+                workspace_path=str(wt.path),
+                root_path=str(project.repo),
+                profile=profile,
+                prompt=body.prompt.strip(),
+                now=datetime.now(timezone.utc).isoformat(),
+            )
+            if chat is None:
+                raise HTTPException(502, f"launch failed: {error}")
+            return chat
+
+        chat = await asyncio.to_thread(blocking_launch)
+        bus.publish({"type": "tree_changed"})
+        return {**asdict(chat), "live": True, "state": "unknown"}
+
+    @app.post("/api/chats/{chat_id}/close")
+    async def close(chat_id: str) -> dict[str, bool]:
+        def blocking_close() -> None:
+            manifest = store()
+            chat = manifest.get_chat(chat_id)
+            if chat is None:
+                raise HTTPException(404, f"unknown chat {chat_id!r}")
+            # Kill only a session that is provably this chat's — a name collision
+            # (adopted or hand-made session) must never be destroyed by mistake.
+            tag = tmux.get_session_option(env.socket, chat.tmux_session, "@depot_chat_id")
+            if tag == chat.id:
+                tmux.kill_session(env.socket, chat.tmux_session)
+            manifest.close_chat(chat.id, at=datetime.now(timezone.utc).isoformat())
+
+        await asyncio.to_thread(blocking_close)
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
 
     @app.post("/api/refresh")
     async def refresh() -> dict[str, bool]:

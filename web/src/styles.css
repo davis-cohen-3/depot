@@ -106,6 +106,85 @@ body {
   color: var(--fg-dim);
 }
 
+.chat-new,
+.chat-close {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.chat-new:hover {
+  color: var(--accent);
+}
+
+.chat-close {
+  float: right;
+  visibility: hidden;
+}
+
+.chat-row:hover .chat-close {
+  visibility: visible;
+}
+
+.chat-close:hover {
+  color: var(--dead);
+}
+
+.launch-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.launch-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.launch-form select,
+.launch-form textarea {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  padding: 3px 4px;
+}
+
+.launch-form textarea {
+  resize: vertical;
+  min-height: 44px;
+}
+
+.launch-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.launch-actions button {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 2px 10px;
+}
+
+.launch-actions button:first-child {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .state-dot {
   display: inline-block;
   width: 7px;

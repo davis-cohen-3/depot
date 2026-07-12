@@ -60,10 +60,13 @@ const fixture: TreeData = {
       state: 'unknown',
     },
   ],
+  profiles: ['claude', 'codex'],
 };
 
+const noop = { onToggle: () => {}, onLaunch: () => {}, onCloseChat: () => {} };
+
 test('renders projects, workspaces, chats, and unassigned bucket', () => {
-  render(<Tree tree={fixture} openSessions={new Set()} onToggle={() => {}} />);
+  render(<Tree tree={fixture} openSessions={new Set()} {...noop} />);
 
   expect(screen.getByText('depot')).toBeTruthy();
   expect(screen.getByText('main')).toBeTruthy();
@@ -75,7 +78,7 @@ test('renders projects, workspaces, chats, and unassigned bucket', () => {
 
 test('clicking a chat row toggles its pane by tmux session', () => {
   const onToggle = vi.fn();
-  render(<Tree tree={fixture} openSessions={new Set()} onToggle={onToggle} />);
+  render(<Tree tree={fixture} openSessions={new Set()} {...noop} onToggle={onToggle} />);
 
   fireEvent.click(screen.getByText('chat-1a2b3c4d'));
 
@@ -83,7 +86,44 @@ test('clicking a chat row toggles its pane by tmux session', () => {
 });
 
 test('open panes are marked on their rows', () => {
-  render(<Tree tree={fixture} openSessions={new Set(['chat-1a2b3c4d'])} onToggle={() => {}} />);
+  render(<Tree tree={fixture} openSessions={new Set(['chat-1a2b3c4d'])} {...noop} />);
 
   expect(screen.getByText('chat-1a2b3c4d').className).toContain('open');
+});
+
+test('new-chat form submits project, workspace, profile, and prompt', () => {
+  const onLaunch = vi.fn();
+  render(<Tree tree={fixture} openSessions={new Set()} {...noop} onLaunch={onLaunch} />);
+
+  fireEvent.click(screen.getByTitle('new chat in main'));
+  fireEvent.change(screen.getByLabelText('profile'), { target: { value: 'codex' } });
+  fireEvent.change(screen.getByLabelText('prompt'), { target: { value: 'fix the bug' } });
+  fireEvent.click(screen.getByText('launch'));
+
+  expect(onLaunch).toHaveBeenCalledWith('depot', 'main', 'codex', 'fix the bug');
+});
+
+test('missing workspaces get no new-chat control', () => {
+  render(<Tree tree={fixture} openSessions={new Set()} {...noop} />);
+
+  expect(screen.queryByTitle('new chat in gone')).toBeNull();
+});
+
+test('closing a chat fires onCloseChat without toggling the pane', () => {
+  const onToggle = vi.fn();
+  const onCloseChat = vi.fn();
+  render(
+    <Tree
+      tree={fixture}
+      openSessions={new Set()}
+      {...noop}
+      onToggle={onToggle}
+      onCloseChat={onCloseChat}
+    />,
+  );
+
+  fireEvent.click(screen.getByTitle('close chat-1a2b3c4d'));
+
+  expect(onCloseChat).toHaveBeenCalledWith('uuid-1');
+  expect(onToggle).not.toHaveBeenCalled();
 });

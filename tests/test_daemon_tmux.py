@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import uuid
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -118,6 +119,56 @@ def test_set_session_option_is_readable_back(socket: str) -> None:
     tmux.set_session_option(socket, "chat-s", "@depot_chat_id", "uuid-42")
 
     assert tmux.get_session_option(socket, "chat-s", "@depot_chat_id") == "uuid-42"
+
+
+def test_new_chat_session_sets_cwd_env_and_runs_command(socket: str, tmp_path) -> None:
+    tmux.ensure_server(socket)
+
+    ok, error = tmux.new_chat_session(
+        socket,
+        "chat-1a2b3c4d",
+        cwd=str(tmp_path),
+        command="sleep 30",
+        env_vars={"DEPOT_ROOT_PATH": "/repo", "DEPOT_WORKSPACE_NAME": "main"},
+    )
+
+    assert (ok, error) == (True, "")
+    pane_path = subprocess.run(
+        [
+            "tmux",
+            "-L",
+            socket,
+            "display-message",
+            "-p",
+            "-t",
+            "chat-1a2b3c4d",
+            "#{pane_current_path}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert Path(pane_path).resolve() == tmp_path.resolve()
+    shown = subprocess.run(
+        ["tmux", "-L", socket, "show-environment", "-t", "chat-1a2b3c4d"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "DEPOT_ROOT_PATH=/repo" in shown
+    assert "DEPOT_WORKSPACE_NAME=main" in shown
+
+
+def test_new_chat_session_duplicate_name_reports_failure(socket: str, tmp_path) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-dup"], check=True)
+
+    ok, error = tmux.new_chat_session(
+        socket, "chat-dup", cwd=str(tmp_path), command="sleep 30", env_vars={}
+    )
+
+    assert ok is False
+    assert "duplicate" in error
 
 
 def test_set_global_option_is_readable_back(socket: str) -> None:
