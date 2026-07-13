@@ -10,7 +10,8 @@ hotspots: [seeding-send-keys]
 > [02](./02-state-store.md) + [04](./04-web-shell.md).**
 
 ## Goal
-Launch, close, and archive chats from the UI, driven by config-defined session profiles.
+Launch and close chats from the UI, driven by config-defined session profiles. (There is no
+chat-archive — "archive" is a workspace operation, owned by task 07; do not overload the verb.)
 
 ## Approach (resolved at the epic level)
 Registry gains top-level `profiles:` (`config.py` extension + example file kept byte-in-sync,

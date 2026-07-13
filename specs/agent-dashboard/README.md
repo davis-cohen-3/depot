@@ -75,7 +75,7 @@ daily-loop parity means running three tools, which is worse than today.
 | 04 | [web shell: scaffold, tree, events WS, pane grid](./04-web-shell.md) | 02, 03 | — | ready |
 | 05 | [session profiles + chat lifecycle](./05-chat-launch.md) | 02, 04 | seeding/send-keys | ready |
 | 06 | [classifier + badges + ntfy push](./06-classifier-notify.md) | 05 | outbound-send | ready |
-| 07 | [worktree + PR parity](./07-worktree-pr-parity.md) | 04 | destructive archive | ready |
+| 07 | [worktree lifecycle + PR parity](./07-worktree-pr-parity.md) | 04 | destructive-trash | ready |
 | 08 | [dev servers + ad-hoc terminals into tmux](./08-dev-servers.md) | 04 | — | ready |
 | 09 | [diff viewer + artifact viewer](./09-diff-artifact.md) | 04 | path traversal | ready |
 | 10 | [PWA + responsive + tailscale serve](./10-phone-pwa.md) | 06 | exposure | ready |
@@ -85,7 +85,8 @@ daily-loop parity means running three tools, which is worse than today.
 One build run per sub-spec, own branch/PR each, dispatched in dependency order. 01→02→03→04 is
 the spine; 03 is deliberately early — the bridge is the make-or-break component (ttyd is the
 named escape hatch for that one layer if it fights us). After 04, three tracks may run in
-parallel: {05→06}, {07, 08}, {09}. 10 needs 06 (deep links). 11 is last and includes deleting
+parallel: {05→06}, {07→08}, {09} — 08 follows 07 for the shared `dev_session_name`/`DEV_TAG`
+convention 07's trash guard defines and 08 imports. 10 needs 06 (deep links). 11 is last and deletes
 `app.py` + `screens/` — until then the frozen TUI stays the daily driver.
 
 ## Verification (epic level)

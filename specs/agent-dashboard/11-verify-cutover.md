@@ -27,7 +27,9 @@ script's TUI entry (repoint or drop), update `README.md`, and mark the epic done
 3. Dev server: start, hit it in a browser via its DEPOT_PORT, daemon restart mid-run, server
    survives, pane re-attaches, crash it, see `crashed` + inspectable output.
 4. Diff pane while an agent edits; open the workspace's spec markdown beside it.
-5. PR from the form; status appears; archive the worktree (confirm flow) cleanly.
+5. PR from the form; status appears. Archive a workspace (dimmed, retained) then unarchive it.
+   Trash a worktree (confirm flow) cleanly — a live dev server blocks it (409) until stopped; after
+   trash its chat sessions are gone and no tmux orphans remain.
 6. Daemon `make deploy` mid-day: nothing user-visible dies except a WS blip.
 
 ## Task decomposition
