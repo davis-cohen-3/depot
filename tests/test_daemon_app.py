@@ -51,17 +51,18 @@ def init_worktree(root: Path, name: str) -> Path:
     return path
 
 
-def write_registry(tmp_path: Path, worktree_root: Path) -> Path:
+def write_registry(tmp_path: Path, worktree_root: Path, archive_cmd: str | None = None) -> Path:
+    project: dict[str, str] = {
+        "repo": str(tmp_path / "repo"),
+        "worktree_root": str(worktree_root),
+    }
+    if archive_cmd is not None:
+        project["archive_cmd"] = archive_cmd
     registry = tmp_path / "projects.yaml"
     registry.write_text(
         yaml.safe_dump(
             {
-                "projects": {
-                    "testproj": {
-                        "repo": str(tmp_path / "repo"),
-                        "worktree_root": str(worktree_root),
-                    }
-                },
+                "projects": {"testproj": project},
                 "profiles": {
                     "claude": {"launch": "sleep 30", "seed_via": "arg"},
                     "codex": {"launch": "sleep 30", "seed_via": "send_keys"},
@@ -450,6 +451,389 @@ def test_web_dist_is_served_when_present(tmp_path: Path) -> None:
 
     assert "depot shell" in client.get("/").text
     assert client.get("/api/health").status_code == 200
+
+
+# --- task 07: workspace lifecycle + PR parity -----------------------------
+
+
+def ws_client(tmp_path: Path, env: DaemonEnv, *, archive_cmd: str | None = None) -> TestClient:
+    """A client whose project.repo is a real git repo and worktree_root is empty."""
+    init_worktree(tmp_path, "repo")
+    root = tmp_path / "workspaces"
+    root.mkdir(exist_ok=True)
+    registry = write_registry(tmp_path, root, archive_cmd=archive_cmd)
+    return TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+
+def workspaces(client: TestClient) -> dict:
+    tree = client.get("/api/tree").json()
+    return {w["name"]: w for w in tree["projects"][0]["workspaces"]}
+
+
+def kill(env: DaemonEnv) -> None:
+    subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+
+def test_create_workspace_adds_worktree_and_returns_201(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+
+    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+
+    assert response.status_code == 201
+    assert response.json()["name"] == "thing"
+    assert (tmp_path / "workspaces" / "thing").is_dir()
+    assert "thing" in workspaces(client)
+
+
+@pytest.mark.parametrize("branch", ["foo/..", "x/.", "--flag", "bad\nname", ""])
+def test_create_workspace_rejects_dangerous_branch_with_400(tmp_path: Path, branch: str) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+
+    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": branch})
+
+    assert response.status_code == 400
+
+
+def test_create_workspace_on_existing_dir_is_409(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+
+    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": "fix/thing"})
+
+    assert response.status_code == 409
+
+
+def test_create_workspace_unknown_project_is_404(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+
+    response = post_json(client, "/api/workspaces", {"project": "nope", "branch": "x"})
+
+    assert response.status_code == 404
+
+
+def test_create_workspace_clears_a_stale_archived_row(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    Store(tmp_path / "depot.db").archive_workspace("testproj", "thing", at="t")
+
+    post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+
+    assert workspaces(client)["thing"]["archived"] is False
+
+
+def test_archive_marks_workspace_and_unarchive_restores(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    assert post_json(client, "/api/workspaces/testproj/main/archive").status_code == 200
+    assert workspaces(client)["main"]["archived"] is True
+    # idempotent
+    assert post_json(client, "/api/workspaces/testproj/main/archive").status_code == 200
+
+    assert post_json(client, "/api/workspaces/testproj/main/unarchive").status_code == 200
+    assert post_json(client, "/api/workspaces/testproj/main/unarchive").status_code == 200
+    assert workspaces(client)["main"]["archived"] is False
+
+
+def test_archived_orphan_renders_as_a_stub_row(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    post_json(client, "/api/workspaces/testproj/ghost/archive")
+
+    stub = workspaces(client)["ghost"]
+    assert stub["archived"] is True
+    assert stub["missing"] is True
+
+
+def test_trash_removes_worktree_kills_session_and_tombstones(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    try:
+        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/gone"})
+        chat = post_json(
+            client, "/api/chats", {"project": "testproj", "workspace": "gone", "profile": "claude"}
+        ).json()
+        assert tmux.has_session(env.socket, chat["tmux_session"]) is True
+
+        response = post_json(client, "/api/workspaces/testproj/gone/trash")
+
+        assert response.status_code == 200
+        assert (tmp_path / "workspaces" / "gone").exists() is False
+        assert tmux.has_session(env.socket, chat["tmux_session"]) is False
+        assert "gone" not in workspaces(client)
+        assert len(Store(tmp_path / "depot.db").all_chats()) == 1  # tombstone, not purge
+    finally:
+        kill(env)
+
+
+def test_trash_blocks_on_live_dev_session_with_409(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    try:
+        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/live"})
+        dev = tmux.dev_session_name("testproj", "live")
+        subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", dev], check=True)
+
+        response = post_json(client, "/api/workspaces/testproj/live/trash")
+
+        assert response.status_code == 409
+        assert (tmp_path / "workspaces" / "live").exists() is True
+    finally:
+        kill(env)
+
+
+def test_trash_aborts_when_archive_cmd_fails(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env, archive_cmd="exit 9")
+    try:
+        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/keep"})
+        chat = post_json(
+            client, "/api/chats", {"project": "testproj", "workspace": "keep", "profile": "claude"}
+        ).json()
+
+        response = post_json(client, "/api/workspaces/testproj/keep/trash")
+
+        assert response.status_code == 502
+        assert (tmp_path / "workspaces" / "keep").exists() is True
+        assert tmux.has_session(env.socket, chat["tmux_session"]) is True
+        assert Store(tmp_path / "depot.db").open_chats() != []
+    finally:
+        kill(env)
+
+
+def test_trash_missing_workspace_is_chat_only_cleanup(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(tree_chat("uuid-miss", "ghost", "chat-miss"))
+    subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", "chat-miss"], check=True)
+    subprocess.run(
+        ["tmux", "-L", env.socket, "set-option", "-t", "chat-miss", "@depot_chat_id", "uuid-miss"],
+        check=True,
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+    try:
+        response = post_json(client, "/api/workspaces/testproj/ghost/trash")
+
+        assert response.status_code == 200
+        assert tmux.has_session(env.socket, "chat-miss") is False
+        assert store.open_chats() == []
+    finally:
+        kill(env)
+
+
+def test_trash_unknown_workspace_is_404(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    assert post_json(client, "/api/workspaces/testproj/nope/trash").status_code == 404
+
+
+def test_trash_rechecks_dev_session_started_during_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    try:
+        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/race"})
+        dev = tmux.dev_session_name("testproj", "race")
+
+        def fake_hook(project, worktree):  # a dev session appears during archive_cmd
+            subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", dev], check=True)
+            return (True, "")
+
+        monkeypatch.setattr("depot.worktrees.run_archive_hook", fake_hook)
+
+        response = post_json(client, "/api/workspaces/testproj/race/trash")
+
+        assert response.status_code == 409
+        assert (tmp_path / "workspaces" / "race").exists() is True  # aborted before --force
+    finally:
+        kill(env)
+
+
+def test_trash_aborts_and_keeps_chat_when_kill_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = ws_client(tmp_path, env)
+    try:
+        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/stuck"})
+        chat = post_json(
+            client, "/api/chats", {"project": "testproj", "workspace": "stuck", "profile": "claude"}
+        ).json()
+        monkeypatch.setattr("depot.daemon.tmux.kill_session", lambda *a, **k: None)  # kill no-ops
+
+        response = post_json(client, "/api/workspaces/testproj/stuck/trash")
+
+        assert response.status_code == 500
+        # A tombstone must never hide a still-live session: the chat stays visible.
+        assert Store(tmp_path / "depot.db").open_chats() != []
+        assert tmux.has_session(env.socket, chat["tmux_session"]) is True
+    finally:
+        kill(env)
+
+
+def test_stream_setup_publishes_output_then_done(tmp_path: Path) -> None:
+    import asyncio
+    import json
+
+    from depot.config import Project
+    from depot.daemon import app as app_module
+    from depot.daemon.events import EventBus
+
+    (tmp_path / "workspaces" / "ws1").mkdir(parents=True)
+    project = Project(
+        name="p",
+        repo=tmp_path / "repo",
+        worktree_root=tmp_path / "workspaces",
+        setup_cmd="printf 'line-a\\nline-b\\n'",
+    )
+
+    async def go():
+        bus = EventBus()
+        queue = bus.subscribe()
+        await app_module._stream_setup(bus, project, "ws1")
+        return [json.loads(queue.get_nowait()) for _ in range(queue.qsize())]
+
+    frames = asyncio.run(go())
+
+    outputs = [f["line"] for f in frames if f["type"] == "setup_output"]
+    assert "line-a" in outputs and "line-b" in outputs
+    assert any(f["type"] == "setup_done" and f["code"] == 0 for f in frames)
+    assert frames[-1]["type"] == "tree_changed"
+
+
+def test_stream_setup_reports_failure_on_nonzero_exit(tmp_path: Path) -> None:
+    import asyncio
+    import json
+
+    from depot.config import Project
+    from depot.daemon import app as app_module
+    from depot.daemon.events import EventBus
+
+    (tmp_path / "workspaces" / "ws2").mkdir(parents=True)
+    project = Project(
+        name="p", repo=tmp_path / "repo", worktree_root=tmp_path / "workspaces", setup_cmd="exit 3"
+    )
+
+    async def go():
+        bus = EventBus()
+        queue = bus.subscribe()
+        await app_module._stream_setup(bus, project, "ws2")
+        return [json.loads(queue.get_nowait()) for _ in range(queue.qsize())]
+
+    frames = asyncio.run(go())
+
+    assert any(f["type"] == "setup_failed" and f["code"] == 3 for f in frames)
+
+
+def test_create_pr_endpoint_maps_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    monkeypatch.setattr(
+        "depot.pr_status.create_pr", lambda path, title, body: (True, "https://gh/pull/5")
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(client, "/api/workspaces/testproj/main/pr", {"title": "t", "body": "b"})
+
+    assert response.status_code == 200
+    assert response.json()["pr"] == "https://gh/pull/5"
+
+
+def test_create_pr_endpoint_maps_failure_to_502(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    monkeypatch.setattr(
+        "depot.pr_status.create_pr", lambda *a: (False, "a pull request already exists")
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(client, "/api/workspaces/testproj/main/pr", {"title": "t", "body": ""})
+
+    assert response.status_code == 502
+    assert "already exists" in response.json()["detail"]
+
+
+def test_create_pr_endpoint_requires_title(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(client, "/api/workspaces/testproj/main/pr", {"title": "  ", "body": "b"})
+
+    assert response.status_code == 400
+
+
+def test_pr_endpoints_on_missing_workspace_are_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    assert post_json(client, "/api/workspaces/testproj/ghost/pr", {"title": "t"}).status_code == 404
+    assert client.get("/api/workspaces/testproj/ghost/pr").status_code == 404
+
+
+def test_pr_status_endpoint_returns_gh_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    monkeypatch.setattr("depot.pr_status.pr_status", lambda path: "#5 open")
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    assert client.get("/api/workspaces/testproj/main/pr").json() == {"status": "#5 open"}
 
 
 def test_lifespan_boots_tmux_server_with_options() -> None:

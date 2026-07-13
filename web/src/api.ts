@@ -18,6 +18,7 @@ export interface WorkspaceNode {
   ahead: number | null;
   behind: number | null;
   missing: boolean;
+  archived: boolean;
   chats: ChatNode[];
 }
 
@@ -64,4 +65,41 @@ export async function launchChat(
 
 export async function closeChat(chatId: string): Promise<void> {
   await post(`/api/chats/${encodeURIComponent(chatId)}/close`);
+}
+
+export async function createWorkspace(project: string, branch: string): Promise<WorkspaceNode> {
+  const response = await post('/api/workspaces', { project, branch });
+  return (await response.json()) as WorkspaceNode;
+}
+
+function workspacePath(project: string, workspace: string, suffix: string): string {
+  return `/api/workspaces/${encodeURIComponent(project)}/${encodeURIComponent(workspace)}/${suffix}`;
+}
+
+export async function archiveWorkspace(project: string, workspace: string): Promise<void> {
+  await post(workspacePath(project, workspace, 'archive'));
+}
+
+export async function unarchiveWorkspace(project: string, workspace: string): Promise<void> {
+  await post(workspacePath(project, workspace, 'unarchive'));
+}
+
+export async function trashWorkspace(project: string, workspace: string): Promise<void> {
+  await post(workspacePath(project, workspace, 'trash'));
+}
+
+export async function createPr(
+  project: string,
+  workspace: string,
+  title: string,
+  body: string,
+): Promise<string> {
+  const response = await post(workspacePath(project, workspace, 'pr'), { title, body });
+  return ((await response.json()) as { pr: string }).pr;
+}
+
+export async function fetchPrStatus(project: string, workspace: string): Promise<string> {
+  const response = await fetch(workspacePath(project, workspace, 'pr'));
+  if (!response.ok) throw new Error(`pr status failed: ${response.status}`);
+  return ((await response.json()) as { status: string }).status;
 }

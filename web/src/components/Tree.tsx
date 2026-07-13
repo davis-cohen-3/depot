@@ -4,9 +4,16 @@ import type { ChatNode, Tree as TreeData, WorkspaceNode } from '../api.ts';
 interface TreeProps {
   tree: TreeData;
   openSessions: ReadonlySet<string>;
+  prBadges: Record<string, string>;
+  setupLogs: Record<string, string[]>;
   onToggle: (session: string, title: string) => void;
   onLaunch: (project: string, workspace: string, profile: string, prompt: string) => void;
   onCloseChat: (chatId: string) => void;
+  onCreateWorkspace: (project: string, branch: string) => void;
+  onArchive: (project: string, workspace: string) => void;
+  onUnarchive: (project: string, workspace: string) => void;
+  onTrash: (project: string, workspace: string) => void;
+  onCreatePr: (project: string, workspace: string, title: string, body: string) => void;
 }
 
 function ChatRow({
@@ -86,40 +93,152 @@ function LaunchForm({
   );
 }
 
+function PrForm({
+  onSubmit,
+  onCancel,
+}: {
+  onSubmit: (title: string, body: string) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  return (
+    <div className="launch-form">
+      <label>
+        title
+        <input value={title} onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <label>
+        body
+        <textarea
+          value={body}
+          placeholder="optional PR body"
+          onChange={(event) => setBody(event.target.value)}
+        />
+      </label>
+      <div className="launch-actions">
+        <button onClick={() => onSubmit(title, body)} disabled={!title.trim()}>
+          create PR
+        </button>
+        <button onClick={onCancel}>cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function NewWorkspaceForm({
+  onSubmit,
+  onCancel,
+}: {
+  onSubmit: (branch: string) => void;
+  onCancel: () => void;
+}) {
+  const [branch, setBranch] = useState('');
+  return (
+    <div className="launch-form">
+      <label>
+        branch
+        <input
+          value={branch}
+          placeholder="feat/thing"
+          onChange={(event) => setBranch(event.target.value)}
+        />
+      </label>
+      <div className="launch-actions">
+        <button onClick={() => onSubmit(branch)} disabled={!branch.trim()}>
+          create
+        </button>
+        <button onClick={onCancel}>cancel</button>
+      </div>
+    </div>
+  );
+}
+
 function WorkspaceRow({
   project,
   workspace,
   tree,
   openSessions,
+  prBadge,
+  setupLog,
   onToggle,
   onLaunch,
   onCloseChat,
+  onArchive,
+  onUnarchive,
+  onTrash,
+  onCreatePr,
 }: {
   project: string;
   workspace: WorkspaceNode;
   tree: TreeData;
   openSessions: ReadonlySet<string>;
+  prBadge: string | undefined;
+  setupLog: string[] | undefined;
   onToggle: TreeProps['onToggle'];
   onLaunch: TreeProps['onLaunch'];
   onCloseChat: TreeProps['onCloseChat'];
+  onArchive: TreeProps['onArchive'];
+  onUnarchive: TreeProps['onUnarchive'];
+  onTrash: TreeProps['onTrash'];
+  onCreatePr: TreeProps['onCreatePr'];
 }) {
   const [launching, setLaunching] = useState(false);
+  const [pring, setPring] = useState(false);
+  const canAct = !workspace.missing && !workspace.archived;
+  const rowClass = ['workspace'];
+  if (workspace.missing) rowClass.push('missing');
+  if (workspace.archived) rowClass.push('archived');
   return (
-    <li className={workspace.missing ? 'workspace missing' : 'workspace'}>
+    <li className={rowClass.join(' ')}>
       <div className="workspace-row">
         {workspace.name}
         {workspace.branch ? <span className="branch">{workspace.branch}</span> : null}
         {workspace.dirty ? <span className="dirty">●</span> : null}
         {workspace.missing ? <span className="branch">missing</span> : null}
-        {!workspace.missing && tree.profiles.length > 0 ? (
+        {prBadge ? <span className="pr-badge">{prBadge}</span> : null}
+        {canAct && tree.profiles.length > 0 ? (
           <button
-            className="chat-new"
+            className="ws-action"
             title={`new chat in ${workspace.name}`}
             onClick={() => setLaunching((current) => !current)}
           >
             +
           </button>
         ) : null}
+        {canAct ? (
+          <button
+            className="ws-action"
+            title={`pr for ${workspace.name}`}
+            onClick={() => setPring((current) => !current)}
+          >
+            pr
+          </button>
+        ) : null}
+        {workspace.archived ? (
+          <button
+            className="ws-action"
+            title={`unarchive ${workspace.name}`}
+            onClick={() => onUnarchive(project, workspace.name)}
+          >
+            ⇧
+          </button>
+        ) : (
+          <button
+            className="ws-action"
+            title={`archive ${workspace.name}`}
+            onClick={() => onArchive(project, workspace.name)}
+          >
+            ⇩
+          </button>
+        )}
+        <button
+          className="ws-action ws-trash"
+          title={`trash ${workspace.name}`}
+          onClick={() => onTrash(project, workspace.name)}
+        >
+          🗑
+        </button>
       </div>
       {launching ? (
         <LaunchForm
@@ -130,6 +249,18 @@ function WorkspaceRow({
           }}
           onCancel={() => setLaunching(false)}
         />
+      ) : null}
+      {pring ? (
+        <PrForm
+          onSubmit={(title, body) => {
+            setPring(false);
+            onCreatePr(project, workspace.name, title, body);
+          }}
+          onCancel={() => setPring(false)}
+        />
+      ) : null}
+      {setupLog && setupLog.length > 0 ? (
+        <pre className="setup-log">{setupLog.join('\n')}</pre>
       ) : null}
       <ul>
         {workspace.chats.map((chat) => (
@@ -146,27 +277,80 @@ function WorkspaceRow({
   );
 }
 
-export function Tree({ tree, openSessions, onToggle, onLaunch, onCloseChat }: TreeProps) {
+function ProjectSection({
+  project,
+  tree,
+  openSessions,
+  prBadges,
+  setupLogs,
+  onCreateWorkspace,
+  onToggle,
+  onLaunch,
+  onCloseChat,
+  onArchive,
+  onUnarchive,
+  onTrash,
+  onCreatePr,
+}: {
+  project: TreeData['projects'][number];
+} & Omit<TreeProps, 'tree'> & { tree: TreeData }) {
+  const [creating, setCreating] = useState(false);
+  return (
+    <details open>
+      <summary className="project-row">
+        {project.name}
+        <button
+          className="ws-action"
+          title={`new workspace in ${project.name}`}
+          onClick={(event) => {
+            event.preventDefault();
+            setCreating((current) => !current);
+          }}
+        >
+          +ws
+        </button>
+      </summary>
+      {creating ? (
+        <NewWorkspaceForm
+          onSubmit={(branch) => {
+            setCreating(false);
+            onCreateWorkspace(project.name, branch);
+          }}
+          onCancel={() => setCreating(false)}
+        />
+      ) : null}
+      <ul>
+        {[...project.workspaces]
+          .sort((a, b) => Number(a.archived) - Number(b.archived))
+          .map((workspace) => (
+            <WorkspaceRow
+              key={workspace.name}
+              project={project.name}
+              workspace={workspace}
+              tree={tree}
+              openSessions={openSessions}
+              prBadge={prBadges[`${project.name}/${workspace.name}`]}
+              setupLog={setupLogs[`${project.name}/${workspace.name}`]}
+              onToggle={onToggle}
+              onLaunch={onLaunch}
+              onCloseChat={onCloseChat}
+              onArchive={onArchive}
+              onUnarchive={onUnarchive}
+              onTrash={onTrash}
+              onCreatePr={onCreatePr}
+            />
+          ))}
+      </ul>
+    </details>
+  );
+}
+
+export function Tree(props: TreeProps) {
+  const { tree, openSessions, onToggle, onCloseChat } = props;
   return (
     <nav className="tree">
       {tree.projects.map((project) => (
-        <details key={project.name} open>
-          <summary className="project-row">{project.name}</summary>
-          <ul>
-            {project.workspaces.map((workspace) => (
-              <WorkspaceRow
-                key={workspace.name}
-                project={project.name}
-                workspace={workspace}
-                tree={tree}
-                openSessions={openSessions}
-                onToggle={onToggle}
-                onLaunch={onLaunch}
-                onCloseChat={onCloseChat}
-              />
-            ))}
-          </ul>
-        </details>
+        <ProjectSection key={project.name} {...props} project={project} />
       ))}
       {tree.unassigned.length > 0 ? (
         <details open>
