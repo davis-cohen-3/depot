@@ -5,6 +5,20 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 
+# Shared dev-server session convention. Task 07's trash guard blocks on it; task 08 imports
+# both symbols when it *creates* dev sessions — a rename here breaks 08 at import, by design.
+DEV_TAG = "@depot_dev"
+
+
+def dev_session_name(project: str, workspace: str) -> str:
+    return f"dev-{project}--{workspace}"
+
+
+def dev_session_live(socket: str, project: str, workspace: str) -> bool:
+    # Fail-safe: a session occupying the reserved dev name (tagged DEV_TAG by task 08, or an
+    # untagged collision we cannot disprove) blocks trash — never force-remove out from under it.
+    return has_session(socket, dev_session_name(project, workspace))
+
 
 def _run(socket: str, *args: str) -> subprocess.CompletedProcess[str]:
     # timeout: a wedged tmux must never hang the daemon indefinitely

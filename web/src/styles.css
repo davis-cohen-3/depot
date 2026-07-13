@@ -65,10 +65,57 @@ body {
 .workspace-row {
   color: var(--fg-dim);
   padding: 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
 }
 
 .workspace.missing .workspace-row {
   opacity: 0.6;
+}
+
+.workspace.archived .workspace-row {
+  opacity: 0.5;
+}
+
+.ws-action {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+}
+
+.ws-action:hover {
+  color: var(--accent);
+}
+
+.ws-trash:hover {
+  color: var(--dead);
+}
+
+.pr-badge {
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.setup-log {
+  margin: 4px 0 6px;
+  padding: 4px 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .branch {

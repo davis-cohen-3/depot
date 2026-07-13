@@ -7,7 +7,7 @@ from typing import Iterator
 
 import pytest
 
-from depot.daemon.reconcile import reconcile
+from depot.daemon.reconcile import prune_archived_workspaces, reconcile
 from depot.daemon.store import Chat, Store
 
 
@@ -97,3 +97,42 @@ def test_closed_chat_with_live_session_is_reopened(socket: str, store: Store) ->
     (chat,) = store.open_chats()
     assert chat.id == "uuid-back"
     assert chat.closed_at is None
+
+
+def test_reconcile_leaves_tombstoned_chat_hidden_even_with_live_session(
+    socket: str, store: Store
+) -> None:
+    store.add_chat(manifest_chat("uuid-t", "chat-t"))
+    store.trash_workspace_chats("depot", "main", at="2026-07-12T12:00:00+00:00")
+    tagged_session(socket, "chat-t", "uuid-t")
+
+    reconcile(store, socket)
+
+    assert store.open_chats() == []
+    assert store.manifest_chats() == []
+    assert len(store.all_chats()) == 1
+
+
+def test_prune_archived_drops_pairs_with_no_worktree_and_no_chats(store: Store) -> None:
+    store.archive_workspace("depot", "gone", at="t")
+
+    prune_archived_workspaces(store, set())
+
+    assert store.archived_workspaces() == set()
+
+
+def test_prune_archived_keeps_pairs_with_a_live_worktree(store: Store) -> None:
+    store.archive_workspace("depot", "main", at="t")
+
+    prune_archived_workspaces(store, {("depot", "main")})
+
+    assert store.archived_workspaces() == {("depot", "main")}
+
+
+def test_prune_archived_keeps_pairs_with_an_open_chat(store: Store) -> None:
+    store.archive_workspace("depot", "main", at="t")
+    store.add_chat(manifest_chat("uuid-open", "chat-open"))
+
+    prune_archived_workspaces(store, set())
+
+    assert store.archived_workspaces() == {("depot", "main")}

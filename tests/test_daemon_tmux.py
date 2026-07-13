@@ -282,6 +282,30 @@ def test_pipe_pane_streams_output_to_log(socket: str, tmp_path: Path) -> None:
     assert "streamed-marker" in log.read_text(errors="replace")
 
 
+def test_dev_session_name_follows_the_canonical_convention() -> None:
+    assert tmux.dev_session_name("depot", "feat-x") == "dev-depot--feat-x"
+
+
+def test_dev_session_live_is_false_without_the_session(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    assert tmux.dev_session_live(socket, "depot", "main") is False
+
+
+def test_dev_session_live_is_true_when_reserved_name_exists(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(
+        ["tmux", "-L", socket, "new-session", "-d", "-s", tmux.dev_session_name("depot", "main")],
+        check=True,
+    )
+    subprocess.run(
+        ["tmux", "-L", socket, "set-option", "-t", "dev-depot--main", tmux.DEV_TAG, "depot--main"],
+        check=True,
+    )
+
+    assert tmux.dev_session_live(socket, "depot", "main") is True
+
+
 def test_set_global_option_is_readable_back(socket: str) -> None:
     tmux.ensure_server(socket)
 

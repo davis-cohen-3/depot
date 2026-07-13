@@ -153,3 +153,11 @@
   (adopt-harness from a depot session) — gate exists but no .claude/: FLOOR,
   branch-protection hook, spec binding, verify-before-done are prerequisites for the
   build sessions.
+- DECISION (2026-07-12, Davis) — **archive ≠ trash** (supersedes the "worktree create/archive"
+  framing above, which used "archive" for removal). *Archive* is a reversible, non-destructive
+  set-aside (mark a workspace archived; worktree + chats retained; new `archived_workspaces` table).
+  *Trash* is the destructive delete: `archive_cmd` (pre-trash save hook) → `git worktree remove
+  --force` → guarded-kill the worktree's chat sessions → tombstone their chats (`trashed_at`;
+  history retained, filtered from the shell); blocks (409) on a live dev server; hardened to abort
+  the removal if `archive_cmd` fails. Both land in
+  task 07 (spec rewritten + reviewed; siblings 05/11/README + example config realigned).

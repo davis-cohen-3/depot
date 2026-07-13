@@ -24,9 +24,12 @@ tag so terminals read as terminals, not chats. Configured dev servers are the sa
 with `dev_cmd` + `DEPOT_PORT` + `single_instance` on top.
 
 ## Approach (resolved at the epic level; supersedes roadmap CC-1 fully)
-Start = `tmux new-session -d -s dev-<project>--<worktree> -c <path> "<dev_cmd>"` with
-`@depot_dev` tag, `remain-on-exit on`, and the existing env contract injected —
-**preserve PR #5's DEPOT_PORT allocation logic verbatim** (deterministic per (project,
+Start = `tmux new-session -d -s <dev_session_name(project, worktree)> -c <path> "<dev_cmd>"` with
+the `@depot_dev` tag (`DEV_TAG`), `remain-on-exit on`, and the existing env contract injected.
+**Import `dev_session_name()` + `DEV_TAG` from `daemon/tmux.py` — task 07 defines them for its trash
+dev-server guard; do not re-literal the `dev-<project>--<worktree>` string, so dev-session creation
+here and 07's guard stay on one convention (08 builds after 07 for this symbol).**
+**Preserve PR #5's DEPOT_PORT allocation logic verbatim** (deterministic per (project,
 worktree)), relocated into the session environment. `single_instance` enforcement moves from
 the dashboard UI into the daemon (server-side rule: starting a second instance in a
 single-instance project returns 409 + the running worktree; UI offers stop-and-start). Stop =

@@ -6,11 +6,23 @@ import type { ChatNode, Tree as TreeData } from './api.ts';
 const launchChat = vi.fn();
 const closeChat = vi.fn();
 const fetchTree = vi.fn();
+const archiveWorkspace = vi.fn();
+const unarchiveWorkspace = vi.fn();
+const trashWorkspace = vi.fn();
+const createWorkspace = vi.fn();
+const createPr = vi.fn();
+const fetchPrStatus = vi.fn();
 
 vi.mock('./api.ts', () => ({
   fetchTree: () => fetchTree(),
   launchChat: (...args: unknown[]) => launchChat(...args),
   closeChat: (...args: unknown[]) => closeChat(...args),
+  archiveWorkspace: (...args: unknown[]) => archiveWorkspace(...args),
+  unarchiveWorkspace: (...args: unknown[]) => unarchiveWorkspace(...args),
+  trashWorkspace: (...args: unknown[]) => trashWorkspace(...args),
+  createWorkspace: (...args: unknown[]) => createWorkspace(...args),
+  createPr: (...args: unknown[]) => createPr(...args),
+  fetchPrStatus: (...args: unknown[]) => fetchPrStatus(...args),
 }));
 vi.mock('./useEvents.ts', () => ({ useEvents: () => {} }));
 vi.mock('./components/TerminalPane.tsx', () => ({
@@ -45,6 +57,7 @@ const tree: TreeData = {
           ahead: 0,
           behind: 0,
           missing: false,
+          archived: false,
           chats: [chat],
         },
       ],
@@ -57,6 +70,8 @@ const tree: TreeData = {
 beforeEach(() => {
   vi.clearAllMocks();
   fetchTree.mockResolvedValue(tree);
+  fetchPrStatus.mockResolvedValue('—'); // lazy on-load fetch: no PR by default
+  createWorkspace.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -96,4 +111,65 @@ test('cancelled close does not call closeChat', async () => {
   fireEvent.click(screen.getByTitle('close chat-1a2b3c4d'));
 
   expect(closeChat).not.toHaveBeenCalled();
+});
+
+test('archive calls archiveWorkspace', async () => {
+  archiveWorkspace.mockResolvedValue(undefined);
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('archive main'));
+
+  expect(archiveWorkspace).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('confirmed trash calls trashWorkspace and closes the workspace pane', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  trashWorkspace.mockResolvedValue(undefined);
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByText('chat-1a2b3c4d'));
+  expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('trash main'));
+
+  expect(trashWorkspace).toHaveBeenCalledWith('depot', 'main');
+  await waitFor(() => expect(screen.queryByTestId('pane')).toBeNull());
+});
+
+test('cancelled trash does not call trashWorkspace', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('trash main'));
+
+  expect(trashWorkspace).not.toHaveBeenCalled();
+});
+
+test('creating a workspace calls createWorkspace', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('new workspace in depot'));
+  fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/x' } });
+  fireEvent.click(screen.getByText('create'));
+
+  expect(createWorkspace).toHaveBeenCalledWith('depot', 'feat/x');
+});
+
+test('creating a PR shows the returned status badge', async () => {
+  createPr.mockResolvedValue('https://gh/pull/7');
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  expect(screen.queryByText('#7 open')).toBeNull(); // lazy load found no PR
+
+  fetchPrStatus.mockResolvedValue('#7 open'); // now a PR exists
+  fireEvent.click(screen.getByTitle('pr for main'));
+  fireEvent.change(screen.getByLabelText('title'), { target: { value: 'Ship it' } });
+  fireEvent.click(screen.getByText('create PR'));
+
+  expect(createPr).toHaveBeenCalledWith('depot', 'main', 'Ship it', '');
+  await screen.findByText('#7 open');
 });

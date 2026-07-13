@@ -15,9 +15,10 @@ def reconcile(store: Store, socket: str) -> None:
         for session, chat_id in tmux.session_chat_ids(socket).items()
         if chat_id is not None
     }
-    known: set[str] = set()
-    for chat in store.all_chats():
-        known.add(chat.id)
+    # `known` spans every id ever (incl. tombstoned) so a lingering tagged session is not
+    # re-adopted into a PK conflict; only non-tombstoned chats are reopened/closed here.
+    known = {chat.id for chat in store.all_chats()}
+    for chat in store.manifest_chats():
         if chat.id in live:
             if chat.closed_at is not None or live[chat.id] != chat.tmux_session:
                 store.reopen_chat(chat.id, tmux_session=live[chat.id])
@@ -38,3 +39,11 @@ def reconcile(store: Store, socket: str) -> None:
                     closed_at=None,
                 )
             )
+
+
+def prune_archived_workspaces(store: Store, live_worktree_pairs: set[tuple[str, str]]) -> None:
+    """Boot GC: drop archived rows for workspaces genuinely gone (no worktree, no open chat)."""
+    open_pairs = {(chat.project, chat.workspace) for chat in store.open_chats()}
+    for pair in store.archived_workspaces():
+        if pair not in live_worktree_pairs and pair not in open_pairs:
+            store.unarchive_workspace(*pair)

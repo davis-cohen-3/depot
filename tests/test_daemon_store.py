@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from depot.daemon.store import Chat, Store
@@ -136,3 +137,90 @@ def test_pending_seed_survives_store_reopen_on_existing_db(tmp_path: Path) -> No
     Store(db).set_pending_seed(make_chat().id, "seed me")
 
     assert Store(db).pending_seed(make_chat().id) == "seed me"
+
+
+def other_chat(chat_id: str, workspace: str) -> Chat:
+    return Chat(
+        id=chat_id,
+        project="depot",
+        workspace=workspace,
+        profile="claude",
+        tmux_session=f"chat-{chat_id}",
+        created_at="2026-07-11T10:00:00+00:00",
+        closed_at=None,
+    )
+
+
+def test_archive_and_unarchive_workspace_are_idempotent(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    store.archive_workspace("depot", "main", at="t1")
+    store.archive_workspace("depot", "main", at="t2")
+
+    assert store.archived_workspaces() == {("depot", "main")}
+
+    store.unarchive_workspace("depot", "main")
+    store.unarchive_workspace("depot", "main")
+
+    assert store.archived_workspaces() == set()
+
+
+def test_chats_for_returns_only_the_pairs_live_chats(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(other_chat("m1", "main"))
+    store.add_chat(other_chat("o1", "other"))
+
+    assert [c.id for c in store.chats_for("depot", "main")] == ["m1"]
+
+
+def test_trash_workspace_chats_tombstones_hides_but_keeps_history(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    chat = make_chat()
+    store.add_chat(chat)
+    store.record_transition(chat.id, "running", "t1")
+
+    store.trash_workspace_chats("depot", "main", at="2026-07-12T12:00:00+00:00")
+
+    assert store.open_chats() == []
+    assert store.chats_for("depot", "main") == []
+    assert len(store.all_chats()) == 1
+    assert store.latest_transition(chat.id) == ("running", "t1")
+
+
+def test_trash_workspace_chats_clears_any_archived_row(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.archive_workspace("depot", "main", at="t1")
+
+    store.trash_workspace_chats("depot", "main", at="t2")
+
+    assert store.archived_workspaces() == set()
+
+
+def test_manifest_chats_keeps_closed_but_drops_tombstoned(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(make_chat())
+    store.close_chat(make_chat().id, at="t1")
+
+    assert [c.id for c in store.manifest_chats()] == [make_chat().id]
+
+    store.trash_workspace_chats("depot", "main", at="t2")
+
+    assert store.manifest_chats() == []
+
+
+def test_migration_adds_trashed_at_to_a_preexisting_chats_table(tmp_path: Path) -> None:
+    db = tmp_path / "depot.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE chats (id TEXT PRIMARY KEY, project TEXT NOT NULL,"
+            " workspace TEXT NOT NULL, profile TEXT NOT NULL, tmux_session TEXT NOT NULL,"
+            " created_at TEXT NOT NULL, closed_at TEXT)"
+        )
+        conn.execute("INSERT INTO chats VALUES ('old','depot','main','claude','chat-x','t',NULL)")
+        conn.commit()
+
+    store = Store(db)
+
+    assert [c.id for c in store.open_chats()] == ["old"]
+    store.trash_workspace_chats("depot", "main", at="t2")
+    assert store.open_chats() == []

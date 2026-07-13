@@ -2,8 +2,16 @@ import { useEffect } from 'react';
 
 const wsProto = () => (location.protocol === 'https:' ? 'wss:' : 'ws:');
 
-/** Subscribe to /ws/events; invokes onTreeChanged for every tree delta. */
-export function useEvents(onTreeChanged: () => void) {
+export interface DaemonEvent {
+  type?: string;
+  project?: string;
+  workspace?: string;
+  line?: string;
+  code?: number;
+}
+
+/** Subscribe to /ws/events; onTreeChanged for tree deltas, onEvent for every other frame. */
+export function useEvents(onTreeChanged: () => void, onEvent?: (event: DaemonEvent) => void) {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closed = false;
@@ -14,8 +22,9 @@ export function useEvents(onTreeChanged: () => void) {
       // refetch on every (re)connect: deltas fired while disconnected stay missed otherwise
       ws.onopen = () => onTreeChanged();
       ws.onmessage = (event) => {
-        const data = JSON.parse(event.data as string) as { type?: string };
+        const data = JSON.parse(event.data as string) as DaemonEvent;
         if (data.type === 'tree_changed') onTreeChanged();
+        else onEvent?.(data);
       };
       ws.onclose = () => {
         if (!closed) retry = setTimeout(connect, 1500);
@@ -28,5 +37,5 @@ export function useEvents(onTreeChanged: () => void) {
       clearTimeout(retry);
       ws?.close();
     };
-  }, [onTreeChanged]);
+  }, [onTreeChanged, onEvent]);
 }

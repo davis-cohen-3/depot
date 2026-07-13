@@ -10,7 +10,7 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Coroutine
 
 from datetime import datetime, timezone
 
@@ -20,8 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
-from depot import worktrees
-from depot.config import DEFAULT_CONFIG_PATH, load_profiles, load_projects
+from depot import pr_status, worktrees
+from depot.config import DEFAULT_CONFIG_PATH, Project, load_profiles, load_projects
 from depot.daemon import tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
@@ -29,7 +29,7 @@ from depot.daemon.events import EventBus
 from depot.daemon.launch import launch_chat
 from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.monitor import Monitor
-from depot.daemon.reconcile import reconcile
+from depot.daemon.reconcile import prune_archived_workspaces, reconcile
 from depot.daemon.store import Chat, Store
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
@@ -47,6 +47,16 @@ class LaunchRequest(BaseModel):
     prompt: str = Field(default="", max_length=16384)
 
 
+class CreateWorkspaceRequest(BaseModel):
+    project: str
+    branch: str = Field(max_length=255)
+
+
+class PrRequest(BaseModel):
+    title: str = Field(default="", max_length=256)
+    body: str = Field(default="", max_length=16384)
+
+
 def create_app(
     env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
 ) -> FastAPI:
@@ -57,6 +67,51 @@ def create_app(
     def store() -> Store:
         return Store(env.state_dir / "depot.db")
 
+    # Per-(project, workspace) mutex on the loop thread. Serializes create/archive/unarchive/
+    # trash AND chat-launch for the same target, so a launch can't slip a session past trash's
+    # guarded-kill and then be hidden from reconcile by its own tombstone.
+    workspace_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+    def workspace_lock(project: str, workspace: str) -> asyncio.Lock:
+        lock = workspace_locks.get((project, workspace))
+        if lock is None:
+            lock = asyncio.Lock()
+            workspace_locks[(project, workspace)] = lock
+        return lock
+
+    background: set[asyncio.Task[None]] = set()
+
+    def spawn(coro: Coroutine[object, object, None]) -> None:
+        task = asyncio.create_task(coro)
+        background.add(task)
+        task.add_done_callback(background.discard)
+
+    def project_or_404(name: str) -> Project:
+        project = next((p for p in load_projects(registry_path) if p.name == name), None)
+        if project is None:
+            raise HTTPException(404, f"unknown project {name!r}")
+        return project
+
+    def worktree_or_404(project: Project, workspace: str) -> worktrees.Worktree:
+        wt = next((w for w in worktrees.discover(project) if w.name == workspace), None)
+        if wt is None:
+            raise HTTPException(404, f"unknown workspace {workspace!r}")
+        return wt
+
+    def kill_workspace_sessions(chats: list[Chat]) -> None:
+        # Guarded kill: only a session provably this chat's (tag match) is destroyed — mirror close.
+        for chat in chats:
+            tag = tmux.get_session_option(env.socket, chat.tmux_session, "@depot_chat_id")
+            if tag != chat.id:
+                continue
+            tmux.kill_session(env.socket, chat.tmux_session)
+            # A tombstone hides the chat from every read INCLUDING reconcile, so it must never
+            # follow a kill that didn't take — that would strand a live, unrecoverable session.
+            if tmux.get_session_option(env.socket, chat.tmux_session, "@depot_chat_id") == chat.id:
+                raise HTTPException(
+                    500, f"failed to kill session {chat.tmux_session!r} — aborted before tombstone"
+                )
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         env.state_dir.mkdir(parents=True, exist_ok=True)
@@ -64,6 +119,15 @@ def create_app(
         for option, value in SERVER_OPTIONS:
             tmux.set_global_option(env.socket, option, value)
         reconcile(store(), env.socket)
+        if store().archived_workspaces():
+            # GC only when there is something to prune — avoids discovering every
+            # worktree on every boot for the common (nothing-archived) case.
+            try:
+                projects = load_projects(registry_path)
+            except FileNotFoundError:
+                projects = []
+            live_pairs = {(p.name, wt.name) for p in projects for wt in worktrees.discover(p)}
+            prune_archived_workspaces(store(), live_pairs)
         monitor_task = asyncio.create_task(Monitor(env, registry_path).run(bus))
         try:
             yield
@@ -94,6 +158,7 @@ def create_app(
         live_ids = {chat_id for chat_id in tmux.session_chat_ids(env.socket).values() if chat_id}
         manifest = store()
         open_chats = manifest.open_chats()
+        archived_pairs = manifest.archived_workspaces()
         states = {
             chat.id: (t[0] if (t := manifest.latest_transition(chat.id)) else "unknown")
             for chat in open_chats
@@ -108,8 +173,10 @@ def create_app(
             for chat in open_chats:
                 if chat.project == project.name:
                     chats_by_workspace.setdefault(chat.workspace, []).append(chat)
+            represented: set[str] = set()
             workspaces = []
             for wt in worktrees.discover(project):
+                represented.add(wt.name)
                 workspaces.append(
                     {
                         "name": wt.name,
@@ -119,11 +186,13 @@ def create_app(
                         "ahead": wt.ahead,
                         "behind": wt.behind,
                         "missing": False,
+                        "archived": (project.name, wt.name) in archived_pairs,
                         "chats": _chat_dicts(chats_by_workspace.pop(wt.name, []), live_ids, states),
                     }
                 )
             for name, chats in sorted(chats_by_workspace.items()):
                 # Open chats whose worktree vanished must stay visible in the tree.
+                represented.add(name)
                 workspaces.append(
                     {
                         "name": name,
@@ -133,9 +202,27 @@ def create_app(
                         "ahead": None,
                         "behind": None,
                         "missing": True,
+                        "archived": (project.name, name) in archived_pairs,
                         "chats": _chat_dicts(chats, live_ids, states),
                     }
                 )
+            for archived_project, archived_ws in sorted(archived_pairs):
+                # An archived row with neither worktree nor open chat still renders a stub row
+                # so unarchive stays reachable; boot reconcile GCs the genuinely-gone ones.
+                if archived_project == project.name and archived_ws not in represented:
+                    workspaces.append(
+                        {
+                            "name": archived_ws,
+                            "path": None,
+                            "branch": None,
+                            "dirty": None,
+                            "ahead": None,
+                            "behind": None,
+                            "missing": True,
+                            "archived": True,
+                            "chats": [],
+                        }
+                    )
             projects.append(
                 {"name": project.name, "repo": str(project.repo), "workspaces": workspaces}
             )
@@ -174,7 +261,8 @@ def create_app(
                 raise HTTPException(502, f"launch failed: {error}")
             return chat
 
-        chat = await asyncio.to_thread(blocking_launch)
+        async with workspace_lock(body.project, body.workspace):
+            chat = await asyncio.to_thread(blocking_launch)
         bus.publish({"type": "tree_changed"})
         return {**asdict(chat), "live": True, "state": "unknown"}
 
@@ -195,6 +283,127 @@ def create_app(
         await asyncio.to_thread(blocking_close)
         bus.publish({"type": "tree_changed"})
         return {"ok": True}
+
+    @app.post("/api/workspaces", status_code=201)
+    async def create_workspace(body: CreateWorkspaceRequest) -> dict[str, object]:
+        # The worktree exists on disk before setup runs, so the request returns as soon as
+        # `git worktree add` succeeds (that is the reliable, git-discovered signal); setup is
+        # streamed best-effort afterward. Lock key is the derived dir segment = the workspace name.
+        segment = body.branch.split("/")[-1]
+
+        def resolve_and_validate() -> Project:
+            # Off the loop, and BEFORE the lock, so a rejected branch never allocates a lock entry.
+            project = project_or_404(body.project)
+            ok, reason = worktrees.validate_branch_name(project.worktree_root, body.branch)
+            if not ok:
+                raise HTTPException(400, reason)
+            return project
+
+        project = await asyncio.to_thread(resolve_and_validate)
+
+        def blocking() -> None:
+            if (project.worktree_root / segment).exists():
+                raise HTTPException(409, f"workspace {segment!r} already exists")
+            ok, message = worktrees.add_worktree(project, body.branch)
+            if not ok:
+                raise HTTPException(502, message)
+            store().unarchive_workspace(project.name, segment)  # clear any stale archived row
+
+        async with workspace_lock(project.name, segment):
+            await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        if project.setup_cmd:
+            spawn(_stream_setup(bus, project, segment))
+        return {
+            "name": segment,
+            "path": str(project.worktree_root / segment),
+            "branch": body.branch,
+        }
+
+    @app.post("/api/workspaces/{project}/{workspace}/archive")
+    async def archive_workspace(project: str, workspace: str) -> dict[str, bool]:
+        def blocking() -> None:
+            project_or_404(project)
+            store().archive_workspace(project, workspace, at=datetime.now(timezone.utc).isoformat())
+
+        async with workspace_lock(project, workspace):
+            await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
+
+    @app.post("/api/workspaces/{project}/{workspace}/unarchive")
+    async def unarchive_workspace(project: str, workspace: str) -> dict[str, bool]:
+        def blocking() -> None:
+            project_or_404(project)
+            store().unarchive_workspace(project, workspace)
+
+        async with workspace_lock(project, workspace):
+            await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
+
+    @app.post("/api/workspaces/{project}/{workspace}/trash")
+    async def trash_workspace(project: str, workspace: str) -> dict[str, bool]:
+        def blocking() -> None:
+            proj = project_or_404(project)
+            manifest = store()
+            now = datetime.now(timezone.utc).isoformat()
+            wt = next((w for w in worktrees.discover(proj) if w.name == workspace), None)
+            if wt is None:
+                # missing:true — the worktree is already gone; only chats linger. Chat-only cleanup.
+                chats = manifest.chats_for(project, workspace)
+                if not chats:
+                    raise HTTPException(404, f"unknown workspace {workspace!r}")
+                kill_workspace_sessions(chats)
+                manifest.trash_workspace_chats(project, workspace, at=now)
+                return
+            dev = tmux.dev_session_name(proj.name, wt.name)
+            if tmux.dev_session_live(env.socket, proj.name, wt.name):
+                raise HTTPException(409, f"dev server {dev!r} is running — stop it before trashing")
+            ok, message = worktrees.run_archive_hook(proj, wt)
+            if not ok:
+                raise HTTPException(502, f"trash aborted: {message}")
+            # TOCTOU: a dev session may start during archive_cmd (up to 120s), and dev-session
+            # creation is NOT under this lock (task 08 owns it) — re-scan right before the --force.
+            if tmux.dev_session_live(env.socket, proj.name, wt.name):
+                raise HTTPException(409, f"dev server {dev!r} started during archive — aborted")
+            ok, message = worktrees.force_remove_worktree(proj, wt)
+            if not ok:
+                raise HTTPException(502, f"trash aborted: {message}")
+            # Kill sessions (verified) BEFORE tombstoning: a tombstone must never hide a live session.
+            kill_workspace_sessions(manifest.chats_for(project, workspace))
+            manifest.trash_workspace_chats(project, workspace, at=now)
+
+        async with workspace_lock(project, workspace):
+            await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
+
+    @app.post("/api/workspaces/{project}/{workspace}/pr")
+    async def create_workspace_pr(project: str, workspace: str, body: PrRequest) -> dict[str, str]:
+        if not body.title.strip():
+            raise HTTPException(400, "a PR title is required")
+
+        def blocking() -> str:
+            proj = project_or_404(project)
+            wt = worktree_or_404(proj, workspace)
+            ok, message = pr_status.create_pr(wt.path, body.title, body.body)
+            if not ok:
+                raise HTTPException(502, message)
+            return message
+
+        result = await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return {"pr": result}
+
+    @app.get("/api/workspaces/{project}/{workspace}/pr")
+    async def workspace_pr_status(project: str, workspace: str) -> dict[str, str]:
+        def blocking() -> str:
+            proj = project_or_404(project)
+            wt = worktree_or_404(proj, workspace)
+            return pr_status.pr_status(wt.path)
+
+        return {"status": await asyncio.to_thread(blocking)}
 
     @app.post("/api/refresh")
     async def refresh() -> dict[str, bool]:
@@ -340,6 +549,37 @@ def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
         return
     if 1 <= cols <= 1000 and 1 <= rows <= 1000:
         bridge.resize(cols=cols, rows=rows)
+
+
+async def _stream_setup(bus: EventBus, project: Project, workspace: str) -> None:
+    # Off-loop setup run driven ON the loop (servers.py idiom) so each line publishes as it
+    # arrives. Frames ride the lossy events bus — advisory; the worktree already exists on disk.
+    target = project.worktree_root / workspace
+    name = project.name
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            project.setup_cmd or "",
+            cwd=str(target),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env=worktrees.setup_env(project, workspace),
+        )
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            line = raw.decode(errors="replace").rstrip()
+            bus.publish(
+                {"type": "setup_output", "project": name, "workspace": workspace, "line": line}
+            )
+        code = await proc.wait()
+        kind = "setup_done" if code == 0 else "setup_failed"
+        bus.publish({"type": kind, "project": name, "workspace": workspace, "code": code})
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "setup stream for %s/%s failed: %r", name, workspace, exc
+        )
+        bus.publish({"type": "setup_failed", "project": name, "workspace": workspace, "code": -1})
+    finally:
+        bus.publish({"type": "tree_changed"})
 
 
 def _chat_dicts(

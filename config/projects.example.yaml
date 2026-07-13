@@ -24,6 +24,8 @@ projects:
     worktree_root: ~/workspaces/smoke-screen
     setup_cmd: ~/dev/depot/projects/smoke-screen/setup.sh
     dev_cmd: ~/dev/depot/projects/smoke-screen/run.sh
+    # archive_cmd = pre-TRASH save hook: runs immediately before `git worktree remove --force`.
+    # NOT run by the reversible "archive" (set-aside) action, which touches no script. (task 07)
     archive_cmd: ~/dev/depot/projects/smoke-screen/archive.sh
     single_instance: true # web/admin ports pinned for Google OAuth redirect_uri allowlist
 

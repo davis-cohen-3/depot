@@ -60,3 +60,19 @@ test('refetches on open, on tree_changed, and reconnects after close', () => {
   vi.advanceTimersByTime(5000);
   expect(FakeWebSocket.instances).toHaveLength(2);
 });
+
+test('non-tree_changed frames are routed to onEvent', () => {
+  const onEvent = vi.fn();
+  renderHook(() => useEvents(() => {}, onEvent));
+
+  FakeWebSocket.instances[0]!.onmessage?.({
+    data: '{"type": "setup_output", "project": "p", "workspace": "w", "line": "hi"}',
+  });
+
+  expect(onEvent).toHaveBeenCalledWith({
+    type: 'setup_output',
+    project: 'p',
+    workspace: 'w',
+    line: 'hi',
+  });
+});
