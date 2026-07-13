@@ -14,6 +14,8 @@ interface TreeProps {
   onUnarchive: (project: string, workspace: string) => void;
   onTrash: (project: string, workspace: string) => void;
   onCreatePr: (project: string, workspace: string, title: string, body: string) => void;
+  onStartDev: (project: string, workspace: string) => void;
+  onStopDev: (project: string, workspace: string) => void;
 }
 
 function ChatRow({
@@ -158,6 +160,7 @@ function WorkspaceRow({
   project,
   workspace,
   tree,
+  devCapable,
   openSessions,
   prBadge,
   setupLog,
@@ -168,10 +171,13 @@ function WorkspaceRow({
   onUnarchive,
   onTrash,
   onCreatePr,
+  onStartDev,
+  onStopDev,
 }: {
   project: string;
   workspace: WorkspaceNode;
   tree: TreeData;
+  devCapable: boolean;
   openSessions: ReadonlySet<string>;
   prBadge: string | undefined;
   setupLog: string[] | undefined;
@@ -182,10 +188,14 @@ function WorkspaceRow({
   onUnarchive: TreeProps['onUnarchive'];
   onTrash: TreeProps['onTrash'];
   onCreatePr: TreeProps['onCreatePr'];
+  onStartDev: TreeProps['onStartDev'];
+  onStopDev: TreeProps['onStopDev'];
 }) {
   const [launching, setLaunching] = useState(false);
   const [pring, setPring] = useState(false);
   const canAct = !workspace.missing && !workspace.archived;
+  const dev = workspace.dev_server;
+  const terminalProfile = tree.terminal_profiles[0];
   const rowClass = ['workspace'];
   if (workspace.missing) rowClass.push('missing');
   if (workspace.archived) rowClass.push('archived');
@@ -197,6 +207,17 @@ function WorkspaceRow({
         {workspace.dirty ? <span className="dirty">●</span> : null}
         {workspace.missing ? <span className="branch">missing</span> : null}
         {prBadge ? <span className="pr-badge">{prBadge}</span> : null}
+        {dev ? (
+          <span
+            className={`dev-badge${dev.state === 'crashed' ? ' crashed' : ''}${
+              openSessions.has(dev.session) ? ' open' : ''
+            }`}
+            title={`open ${dev.session}`}
+            onClick={() => onToggle(dev.session, `dev · ${workspace.name}`)}
+          >
+            {dev.state === 'crashed' ? 'dev ✗' : `dev${dev.port ? ` :${dev.port}` : ''}`}
+          </span>
+        ) : null}
         {canAct && tree.profiles.length > 0 ? (
           <button
             className="ws-action"
@@ -213,6 +234,32 @@ function WorkspaceRow({
             onClick={() => setPring((current) => !current)}
           >
             pr
+          </button>
+        ) : null}
+        {dev ? (
+          <button
+            className="ws-action"
+            title={`stop dev server in ${workspace.name}`}
+            onClick={() => onStopDev(project, workspace.name)}
+          >
+            ■
+          </button>
+        ) : devCapable && canAct ? (
+          <button
+            className="ws-action"
+            title={`run dev server in ${workspace.name}`}
+            onClick={() => onStartDev(project, workspace.name)}
+          >
+            ▶
+          </button>
+        ) : null}
+        {canAct && terminalProfile ? (
+          <button
+            className="ws-action"
+            title={`terminal in ${workspace.name}`}
+            onClick={() => onLaunch(project, workspace.name, terminalProfile, '')}
+          >
+            term
           </button>
         ) : null}
         {workspace.archived ? (
@@ -291,6 +338,8 @@ function ProjectSection({
   onUnarchive,
   onTrash,
   onCreatePr,
+  onStartDev,
+  onStopDev,
 }: {
   project: TreeData['projects'][number];
 } & Omit<TreeProps, 'tree'> & { tree: TreeData }) {
@@ -328,6 +377,7 @@ function ProjectSection({
               project={project.name}
               workspace={workspace}
               tree={tree}
+              devCapable={project.dev}
               openSessions={openSessions}
               prBadge={prBadges[`${project.name}/${workspace.name}`]}
               setupLog={setupLogs[`${project.name}/${workspace.name}`]}
@@ -338,6 +388,8 @@ function ProjectSection({
               onUnarchive={onUnarchive}
               onTrash={onTrash}
               onCreatePr={onCreatePr}
+              onStartDev={onStartDev}
+              onStopDev={onStopDev}
             />
           ))}
       </ul>

@@ -22,7 +22,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from depot import pr_status, worktrees
 from depot.config import DEFAULT_CONFIG_PATH, Project, load_profiles, load_projects
-from depot.daemon import tmux
+from depot.daemon import dev_servers, tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
 from depot.daemon.events import EventBus
@@ -31,6 +31,7 @@ from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.monitor import Monitor
 from depot.daemon.reconcile import prune_archived_workspaces, reconcile
 from depot.daemon.store import Chat, Store
+from depot.ports import allocate_port
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
 
@@ -77,6 +78,17 @@ def create_app(
         if lock is None:
             lock = asyncio.Lock()
             workspace_locks[(project, workspace)] = lock
+        return lock
+
+    # Per-project mutex so the single_instance check-and-create is atomic: two near-simultaneous
+    # starts in one project can't both pass the "no other instance" test and race a second session.
+    dev_start_locks: dict[str, asyncio.Lock] = {}
+
+    def dev_start_lock(project: str) -> asyncio.Lock:
+        lock = dev_start_locks.get(project)
+        if lock is None:
+            lock = asyncio.Lock()
+            dev_start_locks[project] = lock
         return lock
 
     background: set[asyncio.Task[None]] = set()
@@ -155,7 +167,9 @@ def create_app(
 
     @app.get("/api/tree")
     def tree() -> dict[str, object]:
-        live_ids = {chat_id for chat_id in tmux.session_chat_ids(env.socket).values() if chat_id}
+        sessions = tmux.session_chat_ids(env.socket)
+        live_ids = {chat_id for chat_id in sessions.values() if chat_id}
+        session_names = set(sessions)
         manifest = store()
         open_chats = manifest.open_chats()
         archived_pairs = manifest.archived_workspaces()
@@ -188,6 +202,9 @@ def create_app(
                         "missing": False,
                         "archived": (project.name, wt.name) in archived_pairs,
                         "chats": _chat_dicts(chats_by_workspace.pop(wt.name, []), live_ids, states),
+                        "dev_server": dev_servers.dev_server_status(
+                            env.socket, project.name, wt.name, session_names
+                        ),
                     }
                 )
             for name, chats in sorted(chats_by_workspace.items()):
@@ -204,6 +221,7 @@ def create_app(
                         "missing": True,
                         "archived": (project.name, name) in archived_pairs,
                         "chats": _chat_dicts(chats, live_ids, states),
+                        "dev_server": None,
                     }
                 )
             for archived_project, archived_ws in sorted(archived_pairs):
@@ -221,15 +239,24 @@ def create_app(
                             "missing": True,
                             "archived": True,
                             "chats": [],
+                            "dev_server": None,
                         }
                     )
             projects.append(
-                {"name": project.name, "repo": str(project.repo), "workspaces": workspaces}
+                {
+                    "name": project.name,
+                    "repo": str(project.repo),
+                    "dev": bool(project.dev_cmd),
+                    "workspaces": workspaces,
+                }
             )
+        profiles = load_profiles(registry_path)
         return {
             "projects": projects,
             "unassigned": _chat_dicts(unassigned, live_ids, states),
-            "profiles": sorted(load_profiles(registry_path)),
+            # Agent profiles feed the chat picker; non-agent profiles are the Terminal affordance.
+            "profiles": sorted(name for name, p in profiles.items() if p.agent),
+            "terminal_profiles": sorted(name for name, p in profiles.items() if not p.agent),
         }
 
     @app.post("/api/chats", status_code=201)
@@ -404,6 +431,59 @@ def create_app(
             return pr_status.pr_status(wt.path)
 
         return {"status": await asyncio.to_thread(blocking)}
+
+    @app.post("/api/dev-servers/{project}/{workspace}/start", status_code=201)
+    async def start_dev_server(project: str, workspace: str) -> dict[str, object]:
+        def blocking() -> dict[str, object]:
+            proj = project_or_404(project)
+            wt = worktree_or_404(proj, workspace)
+            if not proj.dev_cmd:
+                raise HTTPException(400, f"{proj.name!r} has no dev_cmd configured")
+            # The reserved name occupied (running OR a crashed remain-on-exit pane) blocks a
+            # duplicate start — stop clears it first.
+            if tmux.dev_session_live(env.socket, proj.name, wt.name):
+                raise HTTPException(409, {"reason": "already_running", "workspace": wt.name})
+            if proj.single_instance:
+                others = [
+                    ws
+                    for ws in dev_servers.project_dev_workspaces(env.socket, proj.name)
+                    if ws != wt.name
+                ]
+                if others:
+                    raise HTTPException(
+                        409, {"reason": "single_instance", "running_workspace": others[0]}
+                    )
+            port = allocate_port(proj.name, wt.name, taken=dev_servers.all_dev_ports(env.socket))
+            ok, result = dev_servers.start_dev_server(
+                env.socket,
+                project=proj,
+                workspace=wt.name,
+                workspace_path=str(wt.path),
+                port=port,
+            )
+            if not ok:
+                raise HTTPException(502, f"dev server start failed: {result}")
+            return {"session": result, "port": port, "state": "running"}
+
+        async with dev_start_lock(project):
+            result = await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return result
+
+    @app.post("/api/dev-servers/{project}/{workspace}/stop")
+    async def stop_dev_server(project: str, workspace: str) -> dict[str, bool]:
+        def blocking() -> None:
+            project_or_404(project)
+            session = tmux.dev_session_name(project, workspace)
+            # Guarded kill (mirrors kill_workspace_sessions / dev_server_status): destroy the
+            # reserved name only when it is provably ours (@depot_dev-tagged). An untagged
+            # collision is never force-killed out from under whoever owns it.
+            if tmux.get_session_option(env.socket, session, tmux.DEV_TAG) is not None:
+                tmux.kill_session(env.socket, session)
+
+        await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return {"ok": True}
 
     @app.post("/api/refresh")
     async def refresh() -> dict[str, bool]:

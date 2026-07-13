@@ -100,6 +100,17 @@ def get_session_option(socket: str, session: str, option: str) -> str | None:
     return result.stdout.rstrip("\n") or None
 
 
+def session_env_var(socket: str, session: str, name: str) -> str | None:
+    # Reads a var from the session environment (`new-session -e KEY=VAL`). tmux prints
+    # "NAME=value" when set; an unknown var or missing session is a non-zero exit.
+    result = _run(socket, "show-environment", "-t", session, name)
+    if result.returncode != 0:
+        return None
+    line = result.stdout.rstrip("\n")
+    prefix = f"{name}="
+    return line[len(prefix) :] if line.startswith(prefix) else None
+
+
 def new_viewer_session(socket: str, name: str, target: str) -> None:
     # Grouped to the target so it mirrors content. destroy-unattached must NOT be
     # set here: tmux reaps an unattached session the moment the option lands, so

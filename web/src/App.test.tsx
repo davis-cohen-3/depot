@@ -12,6 +12,8 @@ const trashWorkspace = vi.fn();
 const createWorkspace = vi.fn();
 const createPr = vi.fn();
 const fetchPrStatus = vi.fn();
+const startDevServer = vi.fn();
+const stopDevServer = vi.fn();
 
 vi.mock('./api.ts', () => ({
   fetchTree: () => fetchTree(),
@@ -23,6 +25,8 @@ vi.mock('./api.ts', () => ({
   createWorkspace: (...args: unknown[]) => createWorkspace(...args),
   createPr: (...args: unknown[]) => createPr(...args),
   fetchPrStatus: (...args: unknown[]) => fetchPrStatus(...args),
+  startDevServer: (...args: unknown[]) => startDevServer(...args),
+  stopDevServer: (...args: unknown[]) => stopDevServer(...args),
 }));
 vi.mock('./useEvents.ts', () => ({ useEvents: () => {} }));
 vi.mock('./components/TerminalPane.tsx', () => ({
@@ -48,6 +52,7 @@ const tree: TreeData = {
     {
       name: 'depot',
       repo: '/repo',
+      dev: true,
       workspaces: [
         {
           name: 'main',
@@ -59,12 +64,14 @@ const tree: TreeData = {
           missing: false,
           archived: false,
           chats: [chat],
+          dev_server: null,
         },
       ],
     },
   ],
   unassigned: [],
   profiles: ['claude'],
+  terminal_profiles: ['shell'],
 };
 
 beforeEach(() => {
@@ -157,6 +164,145 @@ test('creating a workspace calls createWorkspace', async () => {
   fireEvent.click(screen.getByText('create'));
 
   expect(createWorkspace).toHaveBeenCalledWith('depot', 'feat/x');
+});
+
+test('starting a dev server opens its pane', async () => {
+  startDevServer.mockResolvedValue({ session: 'dev-depot--main', state: 'running', port: 43123 });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('run dev server in main'));
+
+  expect(startDevServer).toHaveBeenCalledWith('depot', 'main');
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('dev-depot--main'));
+});
+
+test('a single_instance conflict prompts stop-and-start', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const conflict = Object.assign(new Error('conflict'), {
+    detail: { reason: 'single_instance', running_workspace: 'other' },
+  });
+  startDevServer
+    .mockRejectedValueOnce(conflict)
+    .mockResolvedValueOnce({ session: 'dev-depot--main', state: 'running', port: 43123 });
+  stopDevServer.mockResolvedValue(undefined);
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('run dev server in main'));
+
+  await waitFor(() => expect(stopDevServer).toHaveBeenCalledWith('depot', 'other'));
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('dev-depot--main'));
+});
+
+test('the single_instance stop-and-start closes the superseded pane', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const workspace = (
+    name: string,
+    dev: TreeData['projects'][0]['workspaces'][0]['dev_server'],
+  ) => ({
+    name,
+    path: `/ws/${name}`,
+    branch: 'b',
+    dirty: false,
+    ahead: 0,
+    behind: 0,
+    missing: false,
+    archived: false,
+    chats: [],
+    dev_server: dev,
+  });
+  const twoWs: TreeData = {
+    projects: [
+      {
+        name: 'depot',
+        repo: '/repo',
+        dev: true,
+        workspaces: [
+          workspace('main', null),
+          workspace('other', { session: 'dev-depot--other', state: 'running', port: 43001 }),
+        ],
+      },
+    ],
+    unassigned: [],
+    profiles: ['claude'],
+    terminal_profiles: ['shell'],
+  };
+  fetchTree.mockResolvedValue(twoWs);
+  const conflict = Object.assign(new Error('conflict'), {
+    detail: { reason: 'single_instance', running_workspace: 'other' },
+  });
+  startDevServer
+    .mockRejectedValueOnce(conflict)
+    .mockResolvedValueOnce({ session: 'dev-depot--main', state: 'running', port: 43002 });
+  stopDevServer.mockResolvedValue(undefined);
+  render(<App />);
+  await screen.findByText('dev :43001');
+
+  fireEvent.click(screen.getByText('dev :43001')); // open the running (other) pane
+  expect(screen.getByTestId('pane').textContent).toBe('dev-depot--other');
+
+  fireEvent.click(screen.getByTitle('run dev server in main'));
+
+  await waitFor(() => expect(stopDevServer).toHaveBeenCalledWith('depot', 'other'));
+  // getByTestId throws if two panes remain — passing proves the superseded pane was closed.
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('dev-depot--main'));
+});
+
+test('starting an already-running dev server resyncs without an error', async () => {
+  const conflict = Object.assign(new Error('conflict'), {
+    detail: { reason: 'already_running', workspace: 'main' },
+  });
+  startDevServer.mockRejectedValue(conflict);
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  const before = fetchTree.mock.calls.length;
+
+  fireEvent.click(screen.getByTitle('run dev server in main'));
+
+  await waitFor(() => expect(fetchTree.mock.calls.length).toBeGreaterThan(before));
+  expect(screen.queryByText(/Error/)).toBeNull();
+});
+
+test('stopping a dev server closes its pane', async () => {
+  const withDev: TreeData = {
+    projects: [
+      {
+        name: 'depot',
+        repo: '/repo',
+        dev: true,
+        workspaces: [
+          {
+            name: 'main',
+            path: '/ws/main',
+            branch: 'feat/thing',
+            dirty: false,
+            ahead: 0,
+            behind: 0,
+            missing: false,
+            archived: false,
+            chats: [chat],
+            dev_server: { session: 'dev-depot--main', state: 'running', port: 43123 },
+          },
+        ],
+      },
+    ],
+    unassigned: [],
+    profiles: ['claude'],
+    terminal_profiles: ['shell'],
+  };
+  fetchTree.mockResolvedValue(withDev);
+  stopDevServer.mockResolvedValue(undefined);
+  render(<App />);
+  await screen.findByText('dev :43123');
+
+  fireEvent.click(screen.getByText('dev :43123'));
+  expect(screen.getByTestId('pane').textContent).toBe('dev-depot--main');
+
+  fireEvent.click(screen.getByTitle('stop dev server in main'));
+
+  expect(stopDevServer).toHaveBeenCalledWith('depot', 'main');
+  await waitFor(() => expect(screen.queryByTestId('pane')).toBeNull());
 });
 
 test('creating a PR shows the returned status badge', async () => {
