@@ -15,7 +15,7 @@ from typing import AsyncIterator, Coroutine
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
@@ -582,6 +582,15 @@ def create_app(
             return HTMLResponse((Path(__file__).parent / "dev_term.html").read_text())
 
     if dist.is_dir():
+        index_html = dist / "index.html"
+
+        # SPA fallback for the ntfy deep link (06 pushes https://{ts_host}/chat/{id}). StaticFiles
+        # has no fallback, so a cold navigation to /chat/<id> would 404 — serve the shell and let
+        # the app read the path. Returns a constant file, so chat_id never touches the filesystem.
+        @app.get("/chat/{chat_id}")
+        def chat_deeplink(chat_id: str) -> FileResponse:
+            return FileResponse(index_html)
+
         # Mounted last so /api and /ws routes always win.
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
 

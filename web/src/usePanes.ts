@@ -21,9 +21,17 @@ export function usePanes() {
     );
   }, []);
 
+  // Open-if-absent — unlike toggle, never removes. A deep link must surface a chat without
+  // closing one that happens to be open already.
+  const open = useCallback((pane: Pane) => {
+    setPanes((current) =>
+      current.some((existing) => existing.id === pane.id) ? current : [...current, pane],
+    );
+  }, []);
+
   const close = useCallback((id: string) => {
     setPanes((current) => current.filter((pane) => pane.id !== id));
   }, []);
 
-  return { panes, toggle, close };
+  return { panes, toggle, open, close };
 }

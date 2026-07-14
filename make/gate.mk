@@ -21,7 +21,7 @@ lint:
 test:
 	uv run pytest -q
 
-.PHONY: daemon-dev deploy
+.PHONY: daemon-dev deploy serve-setup
 
 daemon-dev:
 	DEPOT_ENV=dev uv run python -m depot.daemon --reload
@@ -30,3 +30,8 @@ deploy:
 	git pull --ff-only
 	uv sync
 	launchctl kickstart -k gui/$$(id -u)/com.depot.daemon
+
+# Expose the prod daemon to the phone over the tailnet (tailscale serve; funnel is forbidden and
+# asserted-off by the script). Run `./scripts/serve-setup.sh --check` first for a read-only preflight.
+serve-setup:
+	./scripts/serve-setup.sh

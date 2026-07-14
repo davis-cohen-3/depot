@@ -22,6 +22,9 @@
 		<string>prod</string>
 		<key>PATH</key>
 		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+		<!-- DEPOT_TS_HOST (the tailnet Origin/Host the guard trusts) is injected into the
+		     INSTALLED copy of this plist by `make serve-setup`, so the machine-specific
+		     hostname stays out of git. -->
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

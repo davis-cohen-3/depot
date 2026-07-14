@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
 // The daemon's Origin guard only trusts its own port, so the dev proxy
@@ -7,7 +8,48 @@ const daemon = { host: '127.0.0.1', port: 33769 };
 const origin = { Origin: `http://localhost:${daemon.port}` };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate', // rebuilt shell activates on next load; never a stale shell
+      injectRegister: 'auto',
+      devOptions: { enabled: false }, // no SW during `vite dev` — keep the /api,/ws proxy clean
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'depot',
+        short_name: 'depot',
+        description: 'Depot agent-session dashboard',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#0d1117',
+        theme_color: '#0d1117',
+        icons: [
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+          {
+            src: '/icon-512-maskable.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      workbox: {
+        // Shell-only precache. The daemon is the network: navigations fall back to the cached
+        // shell, but /api and /ws are never cached (a cached WS-typing surface would be wrong).
+        globPatterns: ['**/*.{js,css,html}'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api/, /^\/ws/],
+        // Explicit NetworkOnly for the daemon's live surfaces. Match on pathname via a callback:
+        // Workbox tests a bare RegExp against the absolute href, so /^\/api\// would never fire.
+        runtimeCaching: [
+          { urlPattern: ({ url }) => url.pathname.startsWith('/api/'), handler: 'NetworkOnly' },
+          { urlPattern: ({ url }) => url.pathname.startsWith('/ws/'), handler: 'NetworkOnly' },
+        ],
+      },
+    }),
+  ],
   server: {
     proxy: {
       '/api': {

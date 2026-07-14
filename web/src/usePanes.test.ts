@@ -24,6 +24,16 @@ test('toggle opens then closes a pane; close removes it', () => {
   expect(result.current.panes).toEqual([]);
 });
 
+test('open adds an absent pane and is a no-op when it is already open', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.open(terminal('chat-a')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a']);
+
+  act(() => result.current.open(terminal('chat-a')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a']);
+});
+
 test('diff and markdown panes coexist with terminals, keyed by id', () => {
   const { result } = renderHook(() => usePanes());
 
