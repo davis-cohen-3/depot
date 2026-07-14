@@ -80,11 +80,71 @@ const tree: TreeData = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState({}, '', '/');
   fetchTree.mockResolvedValue(tree);
   fetchPrStatus.mockResolvedValue('—'); // lazy on-load fetch: no PR by default
   createWorkspace.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
+
+test('a /chat/<id> deep link opens that chat pane on load and cleans the url', async () => {
+  window.history.pushState({}, '', '/chat/uuid-1');
+  render(<App />);
+
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d'));
+  expect(window.location.pathname).toBe('/');
+});
+
+test('a deep link to an unknown chat id opens nothing and does not crash', async () => {
+  window.history.pushState({}, '', '/chat/does-not-exist');
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  expect(screen.queryByTestId('pane')).toBeNull();
+  expect(window.location.pathname).toBe('/');
+});
+
+test('opening a chat switches the mobile view to panes; back returns to tree', async () => {
+  const { container } = render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  const shell = () => container.querySelector('.shell');
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('tree');
+
+  fireEvent.click(screen.getByText('chat-1a2b3c4d'));
+  await waitFor(() => expect(shell()?.getAttribute('data-mobile-view')).toBe('panes'));
+
+  fireEvent.click(screen.getByTitle('back to tree'));
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('tree');
+});
+
+test('toggling a chat closed from the tree stays on the tree, not an empty panes view', async () => {
+  const { container } = render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  const shell = () => container.querySelector('.shell');
+  // the tree row, not the (identically-labelled) pane that appears once open
+  const treeRow = () => container.querySelector('.chat-row') as HTMLElement;
+
+  fireEvent.click(treeRow()); // open -> panes
+  await waitFor(() => expect(shell()?.getAttribute('data-mobile-view')).toBe('panes'));
+  fireEvent.click(screen.getByTitle('back to tree')); // -> tree, pane still open
+
+  fireEvent.click(treeRow()); // tap again closes it — must NOT jump to panes
+  await waitFor(() => expect(screen.queryByTestId('pane')).toBeNull());
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('tree');
+});
+
+test('the "show panes" button jumps back to an open pane from the tree', async () => {
+  const { container } = render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  const shell = () => container.querySelector('.shell');
+
+  fireEvent.click(screen.getByText('chat-1a2b3c4d')); // open -> panes
+  fireEvent.click(screen.getByTitle('back to tree')); // -> tree, pane still open
+  expect(screen.getByTestId('pane')).toBeTruthy();
+
+  fireEvent.click(screen.getByTitle('show panes'));
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('panes');
+});
 
 test('launching opens a pane for the returned session', async () => {
   launchChat.mockResolvedValue({ ...chat, id: 'uuid-2', tmux_session: 'chat-new' });

@@ -15,5 +15,12 @@ Redeploy after a pull: `make deploy` (ff-only pull, `uv sync`, `launchctl kickst
 
 Remove: `launchctl bootout gui/$(id -u)/com.depot.daemon`.
 
-`DEPOT_TS_HOST` (the tailnet hostname allowed by the Origin/Host guard) joins
-`EnvironmentVariables` when task 10 wires up `tailscale serve` — not needed until then.
+## Phone access over the tailnet (task 10)
+
+`make serve-setup` (→ `scripts/serve-setup.sh`) points `tailscale serve` at the prod daemon
+(`https://<host>.ts.net/` → `127.0.0.1:33768`, **tailnet only** — funnel is forbidden and the
+script asserts it is off), then injects `DEPOT_TS_HOST=<host>.ts.net` into the **installed** copy
+of this plist and restarts the daemon, so the Origin/Host guard trusts the tailnet host. The
+machine-specific hostname therefore lives only in `~/Library/LaunchAgents/…`, never in git.
+
+Read-only preflight (exposes nothing): `./scripts/serve-setup.sh --check`.

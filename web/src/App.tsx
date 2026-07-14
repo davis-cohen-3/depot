@@ -17,7 +17,8 @@ import {
 import { Tree } from './components/Tree.tsx';
 import { PaneGrid } from './components/PaneGrid.tsx';
 import { useEvents, type DaemonEvent } from './useEvents.ts';
-import { usePanes } from './usePanes.ts';
+import { usePanes, type Pane } from './usePanes.ts';
+import { chatIdFromPath } from './deeplink.ts';
 
 export function App() {
   const [tree, setTree] = useState<TreeData | null>(null);
@@ -25,35 +26,59 @@ export function App() {
   const [prBadges, setPrBadges] = useState<Record<string, string>>({});
   const [setupLogs, setSetupLogs] = useState<Record<string, string[]>>({});
   const prFetched = useRef<Set<string>>(new Set());
-  const { panes, toggle, close } = usePanes();
+  const { panes, toggle, open, close } = usePanes();
+  // Phone layout is tree-OR-single-pane (no grid); this drives which the shell shows. Ignored on
+  // desktop, where CSS keeps both. Opening a pane navigates to it; a bar button returns to the tree.
+  const [mobileView, setMobileView] = useState<'tree' | 'panes'>('tree');
+
+  // Navigate to the pane view only when a toggle OPENS a pane — closing one from the tree must
+  // leave the user on the tree, not on an empty panes screen.
+  const togglePane = useCallback(
+    (pane: Pane) => {
+      const willClose = panes.some((existing) => existing.id === pane.id);
+      toggle(pane);
+      if (!willClose) setMobileView('panes');
+    },
+    [panes, toggle],
+  );
 
   const toggleTerminal = useCallback(
-    (session: string, title: string) => toggle({ kind: 'terminal', id: session, title, session }),
-    [toggle],
+    (session: string, title: string) =>
+      togglePane({ kind: 'terminal', id: session, title, session }),
+    [togglePane],
+  );
+
+  // Always-open (never toggles closed) + navigate — for launch/dev (new sessions) and deep links.
+  const openTerminal = useCallback(
+    (session: string, title: string) => {
+      open({ kind: 'terminal', id: session, title, session });
+      setMobileView('panes');
+    },
+    [open],
   );
 
   const openDiff = useCallback(
     (project: string, workspace: string) =>
-      toggle({
+      togglePane({
         kind: 'diff',
         id: `diff:${project}/${workspace}`,
         title: `diff · ${workspace}`,
         project,
         workspace,
       }),
-    [toggle],
+    [togglePane],
   );
 
   const openMarkdown = useCallback(
     (project: string, workspace: string) =>
-      toggle({
+      togglePane({
         kind: 'markdown',
         id: `md:${project}/${workspace}`,
         title: `md · ${workspace}`,
         project,
         workspace,
       }),
-    [toggle],
+    [togglePane],
   );
 
   const refresh = useCallback(() => {
@@ -83,6 +108,30 @@ export function App() {
   useEffect(refresh, [refresh]);
   useEvents(refresh, handleEvent);
 
+  // ntfy deep link: read /chat/<id> once on load, then clean the URL so a refresh doesn't re-fire.
+  const pendingChatId = useRef<string | null>(null);
+  useEffect(() => {
+    const id = chatIdFromPath(window.location.pathname);
+    if (id) {
+      pendingChatId.current = id;
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
+
+  // Open the deep-linked chat once the tree is known (id → tmux session). Unknown ids (a closed
+  // chat) resolve to nothing and are dropped.
+  useEffect(() => {
+    const id = pendingChatId.current;
+    if (!id || !tree) return;
+    pendingChatId.current = null; // one shot: an unknown/closed id is dropped, not re-scanned
+    const chat = tree.projects
+      .flatMap((project) => project.workspaces)
+      .flatMap((workspace) => workspace.chats)
+      .concat(tree.unassigned)
+      .find((candidate) => candidate.id === id);
+    if (chat) openTerminal(chat.tmux_session, `${chat.profile} · ${chat.tmux_session}`);
+  }, [tree, openTerminal]);
+
   // Lazy, once-per-workspace PR status so a pre-existing PR shows its badge on load.
   useEffect(() => {
     if (!tree) return;
@@ -109,12 +158,12 @@ export function App() {
     (project: string, workspace: string, profile: string, prompt: string) => {
       launchChat(project, workspace, profile, prompt)
         .then((chat) => {
-          toggleTerminal(chat.tmux_session, `${chat.profile} · ${chat.tmux_session}`);
+          openTerminal(chat.tmux_session, `${chat.profile} · ${chat.tmux_session}`);
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
     },
-    [refresh, toggleTerminal],
+    [refresh, openTerminal],
   );
 
   const handleCloseChat = useCallback(
@@ -203,10 +252,10 @@ export function App() {
   const openDevServer = useCallback(
     (project: string, workspace: string) =>
       startDevServer(project, workspace).then((dev) => {
-        toggleTerminal(dev.session, `dev · ${workspace}`);
+        openTerminal(dev.session, `dev · ${workspace}`);
         refresh();
       }),
-    [refresh, toggleTerminal],
+    [refresh, openTerminal],
   );
 
   const handleStartDev = useCallback(
@@ -257,7 +306,19 @@ export function App() {
   );
 
   return (
-    <div className="shell">
+    <div className="shell" data-mobile-view={mobileView}>
+      <div className="mobile-bar">
+        <span className="brand">depot</span>
+        {mobileView === 'panes' ? (
+          <button className="mobile-nav" title="back to tree" onClick={() => setMobileView('tree')}>
+            ‹ tree
+          </button>
+        ) : panes.length > 0 ? (
+          <button className="mobile-nav" title="show panes" onClick={() => setMobileView('panes')}>
+            panes ({panes.length}) ›
+          </button>
+        ) : null}
+      </div>
       <aside className="sidebar">
         <h1 className="brand">depot</h1>
         {error ? <p className="error">{error}</p> : null}

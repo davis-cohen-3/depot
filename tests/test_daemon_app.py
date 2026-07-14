@@ -460,6 +460,48 @@ def test_web_dist_is_served_when_present(tmp_path: Path) -> None:
     assert client.get("/api/health").status_code == 200
 
 
+# --- task 10: PWA deep-link SPA fallback + manifest MIME -------------------
+
+
+def test_chat_deeplink_serves_spa_shell(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/chat/8f3a1c2d-0001-4abc-9def-000000000001")
+
+    assert response.status_code == 200
+    assert "depot shell" in response.text
+
+
+def test_chat_deeplink_stays_origin_guarded(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/chat/abc", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+
+
+def test_webmanifest_served_with_manifest_content_type(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    (dist / "manifest.webmanifest").write_text('{"name": "depot"}')
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/manifest.webmanifest")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/manifest+json")
+
+
 # --- task 07: workspace lifecycle + PR parity -----------------------------
 
 
