@@ -963,6 +963,48 @@ def test_stop_kills_the_dev_session(tmp_path: Path) -> None:
         kill(env)
 
 
+def _free_localhost_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _await_listening(port: int, *, listening: bool, tries: int = 250) -> bool:
+    import socket
+    import time
+
+    for _ in range(tries):
+        with socket.socket() as probe:
+            is_listening = probe.connect_ex(("127.0.0.1", port)) == 0
+        if is_listening == listening:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_stop_frees_a_dev_servers_child_process_port(tmp_path: Path) -> None:
+    # Real dev servers (e.g. smoke-screen) background their web/API child under the shell that
+    # tmux runs and `wait`. Stop = kill-session, which hangs up the pane's whole process group —
+    # not just the parent shell. This guards against a regression to a parent-only kill that would
+    # orphan those children and leave their (often pinned) ports held.
+    env = make_env(state_dir=tmp_path)
+    port = _free_localhost_port()
+    dev_cmd = f"python3 -m http.server {port} --bind 127.0.0.1 & wait"
+    client = dev_client(tmp_path, env, single_instance=False, dev_cmd=dev_cmd)
+    try:
+        assert post_json(client, "/api/dev-servers/testproj/main/start").status_code == 201
+        # The port is held by a CHILD of the pane's shell, not the shell itself.
+        assert _await_listening(port, listening=True), "dev server child never bound its port"
+
+        assert post_json(client, "/api/dev-servers/testproj/main/stop").status_code == 200
+
+        assert _await_listening(port, listening=False), "stop orphaned the child — port still held"
+    finally:
+        kill(env)  # tears down the pane group too, so a failed assertion can't leak the child
+
+
 def test_stop_never_kills_an_untagged_session_in_the_reserved_name(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = dev_client(tmp_path, env, single_instance=False)
