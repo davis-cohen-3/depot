@@ -49,6 +49,38 @@ export interface DevConflict {
   workspace?: string;
 }
 
+export interface DiffLine {
+  kind: 'context' | 'add' | 'del';
+  content: string;
+  old_n: number | null;
+  new_n: number | null;
+}
+
+export interface DiffHunk {
+  header: string;
+  lines: DiffLine[];
+}
+
+export interface FileDiff {
+  path: string;
+  old_path: string | null;
+  status: string;
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}
+
+export interface WorkspaceDiff {
+  files: FileDiff[];
+}
+
+export interface Artifact {
+  path: string;
+  kind: 'markdown' | 'plaintext';
+  content: string;
+}
+
 export async function fetchTree(): Promise<Tree> {
   const response = await fetch('/api/tree');
   if (!response.ok) throw new Error(`tree fetch failed: ${response.status}`);
@@ -142,4 +174,24 @@ export async function startDevServer(project: string, workspace: string): Promis
 
 export async function stopDevServer(project: string, workspace: string): Promise<void> {
   await post(devServerPath(project, workspace, 'stop'));
+}
+
+export async function fetchDiff(project: string, workspace: string): Promise<WorkspaceDiff> {
+  const response = await fetch(workspacePath(project, workspace, 'diff'));
+  if (!response.ok) throw new Error(`diff fetch failed: ${response.status}`);
+  return (await response.json()) as WorkspaceDiff;
+}
+
+export async function fetchFile(
+  project: string,
+  workspace: string,
+  path: string,
+): Promise<Artifact> {
+  const url = `${workspacePath(project, workspace, 'file')}?path=${encodeURIComponent(path)}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    const detail = (await response.text()).trim();
+    throw new Error(detail || `file fetch failed: ${response.status}`);
+  }
+  return (await response.json()) as Artifact;
 }

@@ -16,6 +16,8 @@ interface TreeProps {
   onCreatePr: (project: string, workspace: string, title: string, body: string) => void;
   onStartDev: (project: string, workspace: string) => void;
   onStopDev: (project: string, workspace: string) => void;
+  onOpenDiff: (project: string, workspace: string) => void;
+  onOpenMarkdown: (project: string, workspace: string) => void;
 }
 
 function ChatRow({
@@ -173,6 +175,8 @@ function WorkspaceRow({
   onCreatePr,
   onStartDev,
   onStopDev,
+  onOpenDiff,
+  onOpenMarkdown,
 }: {
   project: string;
   workspace: WorkspaceNode;
@@ -190,6 +194,8 @@ function WorkspaceRow({
   onCreatePr: TreeProps['onCreatePr'];
   onStartDev: TreeProps['onStartDev'];
   onStopDev: TreeProps['onStopDev'];
+  onOpenDiff: TreeProps['onOpenDiff'];
+  onOpenMarkdown: TreeProps['onOpenMarkdown'];
 }) {
   const [launching, setLaunching] = useState(false);
   const [pring, setPring] = useState(false);
@@ -234,6 +240,24 @@ function WorkspaceRow({
             onClick={() => setPring((current) => !current)}
           >
             pr
+          </button>
+        ) : null}
+        {canAct ? (
+          <button
+            className="ws-action"
+            title={`diff for ${workspace.name}`}
+            onClick={() => onOpenDiff(project, workspace.name)}
+          >
+            diff
+          </button>
+        ) : null}
+        {canAct ? (
+          <button
+            className="ws-action"
+            title={`markdown in ${workspace.name}`}
+            onClick={() => onOpenMarkdown(project, workspace.name)}
+          >
+            md
           </button>
         ) : null}
         {dev ? (
@@ -340,6 +364,8 @@ function ProjectSection({
   onCreatePr,
   onStartDev,
   onStopDev,
+  onOpenDiff,
+  onOpenMarkdown,
 }: {
   project: TreeData['projects'][number];
 } & Omit<TreeProps, 'tree'> & { tree: TreeData }) {
@@ -390,6 +416,8 @@ function ProjectSection({
               onCreatePr={onCreatePr}
               onStartDev={onStartDev}
               onStopDev={onStopDev}
+              onOpenDiff={onOpenDiff}
+              onOpenMarkdown={onOpenMarkdown}
             />
           ))}
       </ul>

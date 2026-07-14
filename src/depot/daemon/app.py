@@ -14,7 +14,7 @@ from typing import AsyncIterator, Coroutine
 
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -22,7 +22,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from depot import pr_status, worktrees
 from depot.config import DEFAULT_CONFIG_PATH, Project, load_profiles, load_projects
-from depot.daemon import dev_servers, tmux
+from depot.daemon import artifacts, confine, dev_servers, diff, tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
 from depot.daemon.events import EventBus
@@ -431,6 +431,37 @@ def create_app(
             return pr_status.pr_status(wt.path)
 
         return {"status": await asyncio.to_thread(blocking)}
+
+    @app.get("/api/workspaces/{project}/{workspace}/diff")
+    async def workspace_diff(project: str, workspace: str) -> dict[str, object]:
+        def blocking() -> dict[str, object]:
+            proj = project_or_404(project)
+            wt = worktree_or_404(proj, workspace)
+            return asdict(diff.worktree_diff(wt.path))
+
+        return await asyncio.to_thread(blocking)
+
+    @app.get("/api/workspaces/{project}/{workspace}/file")
+    async def workspace_file(
+        project: str, workspace: str, path: str = Query(max_length=4096)
+    ) -> dict[str, object]:
+        # GET is a safe method (no Origin required); path confinement is the whole hotspot here.
+        def blocking() -> dict[str, object]:
+            proj = project_or_404(project)
+            wt = worktree_or_404(proj, workspace)
+            try:
+                artifact = artifacts.read_artifact(wt.path, path)
+            except confine.PathEscape:
+                raise HTTPException(400, "path escapes the worktree root")
+            except FileNotFoundError:
+                raise HTTPException(404, "file not found")
+            except artifacts.TooLarge:
+                raise HTTPException(413, "file too large to display")
+            except artifacts.Unrenderable:
+                raise HTTPException(415, "binary file is not renderable")
+            return asdict(artifact)
+
+        return await asyncio.to_thread(blocking)
 
     @app.post("/api/dev-servers/{project}/{workspace}/start", status_code=201)
     async def start_dev_server(project: str, workspace: str) -> dict[str, object]:

@@ -14,6 +14,8 @@ const createPr = vi.fn();
 const fetchPrStatus = vi.fn();
 const startDevServer = vi.fn();
 const stopDevServer = vi.fn();
+const fetchDiff = vi.fn();
+const fetchFile = vi.fn();
 
 vi.mock('./api.ts', () => ({
   fetchTree: () => fetchTree(),
@@ -27,6 +29,8 @@ vi.mock('./api.ts', () => ({
   fetchPrStatus: (...args: unknown[]) => fetchPrStatus(...args),
   startDevServer: (...args: unknown[]) => startDevServer(...args),
   stopDevServer: (...args: unknown[]) => stopDevServer(...args),
+  fetchDiff: (...args: unknown[]) => fetchDiff(...args),
+  fetchFile: (...args: unknown[]) => fetchFile(...args),
 }));
 vi.mock('./useEvents.ts', () => ({ useEvents: () => {} }));
 vi.mock('./components/TerminalPane.tsx', () => ({
@@ -318,4 +322,52 @@ test('creating a PR shows the returned status badge', async () => {
 
   expect(createPr).toHaveBeenCalledWith('depot', 'main', 'Ship it', '');
   await screen.findByText('#7 open');
+});
+
+test('the diff pane renders changed files alongside a terminal pane', async () => {
+  fetchDiff.mockResolvedValue({
+    files: [
+      {
+        path: 'notes.md',
+        old_path: null,
+        status: 'untracked',
+        binary: false,
+        additions: 1,
+        deletions: 0,
+        hunks: [
+          {
+            header: '@@ -0,0 +1,1 @@',
+            lines: [{ kind: 'add', content: 'hello world', old_n: null, new_n: 1 }],
+          },
+        ],
+      },
+    ],
+  });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByText('chat-1a2b3c4d')); // a terminal pane
+  fireEvent.click(screen.getByTitle('diff for main'));
+
+  await screen.findByText('notes.md');
+  expect(fetchDiff).toHaveBeenCalledWith('depot', 'main');
+  expect(screen.getByText('hello world')).toBeTruthy();
+  // getByTestId throws on >1 match: the lone terminal pane proves the diff pane is a separate kind.
+  expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d');
+});
+
+test('the markdown pane renders fetched markdown for a typed path', async () => {
+  fetchFile.mockResolvedValue({ path: 'specs/spec.md', kind: 'markdown', content: '# Hello Spec' });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByTitle('markdown in main'));
+  fireEvent.change(screen.getByLabelText('artifact path'), {
+    target: { value: 'specs/spec.md' },
+  });
+  fireEvent.click(screen.getByText('open'));
+
+  const heading = await screen.findByText('Hello Spec');
+  expect(heading.tagName).toBe('H1');
+  expect(fetchFile).toHaveBeenCalledWith('depot', 'main', 'specs/spec.md');
 });

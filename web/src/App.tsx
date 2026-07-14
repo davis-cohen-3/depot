@@ -27,6 +27,35 @@ export function App() {
   const prFetched = useRef<Set<string>>(new Set());
   const { panes, toggle, close } = usePanes();
 
+  const toggleTerminal = useCallback(
+    (session: string, title: string) => toggle({ kind: 'terminal', id: session, title, session }),
+    [toggle],
+  );
+
+  const openDiff = useCallback(
+    (project: string, workspace: string) =>
+      toggle({
+        kind: 'diff',
+        id: `diff:${project}/${workspace}`,
+        title: `diff · ${workspace}`,
+        project,
+        workspace,
+      }),
+    [toggle],
+  );
+
+  const openMarkdown = useCallback(
+    (project: string, workspace: string) =>
+      toggle({
+        kind: 'markdown',
+        id: `md:${project}/${workspace}`,
+        title: `md · ${workspace}`,
+        project,
+        workspace,
+      }),
+    [toggle],
+  );
+
   const refresh = useCallback(() => {
     fetchTree()
       .then((data) => {
@@ -72,18 +101,20 @@ export function App() {
     }
   }, [tree]);
 
-  const openSessions = new Set(panes.map((pane) => pane.session));
+  const openSessions = new Set(
+    panes.flatMap((pane) => (pane.kind === 'terminal' ? [pane.session] : [])),
+  );
 
   const handleLaunch = useCallback(
     (project: string, workspace: string, profile: string, prompt: string) => {
       launchChat(project, workspace, profile, prompt)
         .then((chat) => {
-          toggle(chat.tmux_session, `${chat.profile} · ${chat.tmux_session}`);
+          toggleTerminal(chat.tmux_session, `${chat.profile} · ${chat.tmux_session}`);
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
     },
-    [refresh, toggle],
+    [refresh, toggleTerminal],
   );
 
   const handleCloseChat = useCallback(
@@ -172,10 +203,10 @@ export function App() {
   const openDevServer = useCallback(
     (project: string, workspace: string) =>
       startDevServer(project, workspace).then((dev) => {
-        toggle(dev.session, `dev · ${workspace}`);
+        toggleTerminal(dev.session, `dev · ${workspace}`);
         refresh();
       }),
-    [refresh, toggle],
+    [refresh, toggleTerminal],
   );
 
   const handleStartDev = useCallback(
@@ -236,7 +267,7 @@ export function App() {
             openSessions={openSessions}
             prBadges={prBadges}
             setupLogs={setupLogs}
-            onToggle={toggle}
+            onToggle={toggleTerminal}
             onLaunch={handleLaunch}
             onCloseChat={handleCloseChat}
             onCreateWorkspace={handleCreateWorkspace}
@@ -246,6 +277,8 @@ export function App() {
             onCreatePr={handleCreatePr}
             onStartDev={handleStartDev}
             onStopDev={handleStopDev}
+            onOpenDiff={openDiff}
+            onOpenMarkdown={openMarkdown}
           />
         ) : (
           <p className="loading">loading…</p>

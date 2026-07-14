@@ -1,23 +1,28 @@
 import { useCallback, useState } from 'react';
 
-export interface Pane {
-  session: string;
-  title: string;
-}
+export type PaneKind = 'terminal' | 'diff' | 'markdown';
+
+// Terminals are an xterm-over-WS pane; diff/markdown are HTTP-fetched rendered content. A pane's
+// `id` is its identity for toggle/close — for terminals it is the tmux session (so existing
+// close-by-session call sites keep working); for diff/markdown it is `kind:project/workspace`.
+export type Pane =
+  | { kind: 'terminal'; id: string; title: string; session: string }
+  | { kind: 'diff'; id: string; title: string; project: string; workspace: string }
+  | { kind: 'markdown'; id: string; title: string; project: string; workspace: string };
 
 export function usePanes() {
   const [panes, setPanes] = useState<Pane[]>([]);
 
-  const toggle = useCallback((session: string, title: string) => {
+  const toggle = useCallback((pane: Pane) => {
     setPanes((current) =>
-      current.some((pane) => pane.session === session)
-        ? current.filter((pane) => pane.session !== session)
-        : [...current, { session, title }],
+      current.some((existing) => existing.id === pane.id)
+        ? current.filter((existing) => existing.id !== pane.id)
+        : [...current, pane],
     );
   }, []);
 
-  const close = useCallback((session: string) => {
-    setPanes((current) => current.filter((pane) => pane.session !== session));
+  const close = useCallback((id: string) => {
+    setPanes((current) => current.filter((pane) => pane.id !== id));
   }, []);
 
   return { panes, toggle, close };

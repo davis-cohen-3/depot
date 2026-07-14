@@ -1142,3 +1142,119 @@ def test_lifespan_boots_tmux_server_with_options() -> None:
         assert "aggressive-resize on" in shown
     finally:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+
+# --- task 09: diff + artifact viewer ---------------------------------------
+
+
+def diff_client(tmp_path: Path) -> tuple[TestClient, Path]:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+    return client, worktree
+
+
+def test_diff_endpoint_lists_worktree_changes(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+    (worktree / "notes.md").write_text("# notes\nline two\n")
+
+    body = client.get("/api/workspaces/testproj/main/diff").json()
+
+    files = {file["path"]: file for file in body["files"]}
+    assert files["notes.md"]["status"] == "untracked"
+    assert files["notes.md"]["hunks"]
+
+
+def test_diff_endpoint_reflects_a_fresh_edit(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+
+    before = client.get("/api/workspaces/testproj/main/diff").json()
+    (worktree / "fresh.md").write_text("new\n")
+    after = client.get("/api/workspaces/testproj/main/diff").json()
+
+    assert before["files"] == []
+    assert [file["path"] for file in after["files"]] == ["fresh.md"]
+
+
+def test_diff_endpoint_unknown_workspace_is_404(tmp_path: Path) -> None:
+    client, _ = diff_client(tmp_path)
+
+    assert client.get("/api/workspaces/testproj/ghost/diff").status_code == 404
+
+
+def test_file_endpoint_returns_markdown(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+    (worktree / "specs").mkdir()
+    (worktree / "specs" / "spec.md").write_text("# Spec\n\nbody\n")
+
+    body = client.get("/api/workspaces/testproj/main/file", params={"path": "specs/spec.md"}).json()
+
+    assert body["kind"] == "markdown"
+    assert body["content"] == "# Spec\n\nbody\n"
+    assert body["path"] == "specs/spec.md"
+
+
+def test_file_endpoint_rejects_dotdot_traversal(tmp_path: Path) -> None:
+    client, _ = diff_client(tmp_path)
+
+    response = client.get(
+        "/api/workspaces/testproj/main/file", params={"path": "../../../../etc/passwd"}
+    )
+
+    assert response.status_code == 400
+
+
+def test_file_endpoint_rejects_absolute_path(tmp_path: Path) -> None:
+    client, _ = diff_client(tmp_path)
+
+    response = client.get("/api/workspaces/testproj/main/file", params={"path": "/etc/passwd"})
+
+    assert response.status_code == 400
+
+
+def test_file_endpoint_rejects_symlink_escape(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+    (tmp_path / "secret.txt").write_text("SECRET\n")
+    (worktree / "escape.md").symlink_to(tmp_path / "secret.txt")
+
+    response = client.get("/api/workspaces/testproj/main/file", params={"path": "escape.md"})
+
+    assert response.status_code == 400
+
+
+def test_file_endpoint_missing_file_is_404(tmp_path: Path) -> None:
+    client, _ = diff_client(tmp_path)
+
+    response = client.get("/api/workspaces/testproj/main/file", params={"path": "ghost.md"})
+
+    assert response.status_code == 404
+
+
+def test_file_endpoint_rejects_symlink_loop(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+    (worktree / "loop.md").symlink_to(worktree / "loop.md")  # unresolvable, raises RuntimeError
+
+    response = client.get("/api/workspaces/testproj/main/file", params={"path": "loop.md"})
+
+    assert response.status_code == 400
+
+
+def test_file_endpoint_binary_is_415(tmp_path: Path) -> None:
+    client, worktree = diff_client(tmp_path)
+    (worktree / "blob.md").write_bytes(b"# x\x00\x01\x02")
+
+    response = client.get("/api/workspaces/testproj/main/file", params={"path": "blob.md"})
+
+    assert response.status_code == 415
+
+
+def test_file_endpoint_unknown_workspace_is_404(tmp_path: Path) -> None:
+    client, _ = diff_client(tmp_path)
+
+    response = client.get("/api/workspaces/testproj/ghost/file", params={"path": "README.md"})
+
+    assert response.status_code == 404
