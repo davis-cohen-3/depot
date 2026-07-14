@@ -1,9 +1,11 @@
 import type { Pane } from '../usePanes.ts';
 import { TerminalPane } from './TerminalPane.tsx';
+import { DiffPane } from './DiffPane.tsx';
+import { MarkdownPane } from './MarkdownPane.tsx';
 
 interface PaneGridProps {
   panes: Pane[];
-  onClose: (session: string) => void;
+  onClose: (id: string) => void;
 }
 
 export function PaneGrid({ panes, onClose }: PaneGridProps) {
@@ -12,14 +14,35 @@ export function PaneGrid({ panes, onClose }: PaneGridProps) {
   }
   return (
     <main className="grid" data-count={panes.length}>
-      {panes.map((pane) => (
-        <TerminalPane
-          key={pane.session}
-          session={pane.session}
-          title={pane.title}
-          onClose={onClose}
-        />
-      ))}
+      {panes.map((pane) => {
+        if (pane.kind === 'diff') {
+          return (
+            <DiffPane
+              key={pane.id}
+              paneId={pane.id}
+              project={pane.project}
+              workspace={pane.workspace}
+              title={pane.title}
+              onClose={onClose}
+            />
+          );
+        }
+        if (pane.kind === 'markdown') {
+          return (
+            <MarkdownPane
+              key={pane.id}
+              paneId={pane.id}
+              project={pane.project}
+              workspace={pane.workspace}
+              title={pane.title}
+              onClose={onClose}
+            />
+          );
+        }
+        return (
+          <TerminalPane key={pane.id} session={pane.session} title={pane.title} onClose={onClose} />
+        );
+      })}
     </main>
   );
 }

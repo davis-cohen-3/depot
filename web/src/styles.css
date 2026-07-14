@@ -362,3 +362,215 @@ body {
 .loading {
   color: var(--fg-dim);
 }
+
+/* task 09: diff + artifact panes */
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 8px;
+}
+
+.pane-refresh {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.pane-refresh:hover {
+  color: var(--accent);
+}
+
+.diff-empty,
+.md-body .error {
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.diff-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.diff-status {
+  text-transform: uppercase;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+  color: var(--fg-dim);
+}
+
+.diff-status.added,
+.diff-status.untracked {
+  color: var(--live);
+}
+
+.diff-status.deleted {
+  color: var(--dead);
+}
+
+.diff-status.renamed {
+  color: var(--accent);
+}
+
+.diff-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-stat .add {
+  color: var(--live);
+}
+
+.diff-stat .del {
+  color: var(--dead);
+}
+
+.diff-binary {
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+.diff-hunk {
+  font:
+    11px/1.5 'SF Mono',
+    Menlo,
+    monospace;
+}
+
+.diff-hunk-head {
+  color: var(--accent);
+  background: rgba(88, 166, 255, 0.08);
+  padding: 1px 8px;
+}
+
+.diff-line {
+  display: flex;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-line.add {
+  background: rgba(63, 185, 80, 0.14);
+}
+
+.diff-line.del {
+  background: rgba(248, 81, 73, 0.14);
+}
+
+.diff-ln {
+  flex: 0 0 auto;
+  width: 34px;
+  text-align: right;
+  padding-right: 6px;
+  color: var(--fg-dim);
+  user-select: none;
+}
+
+.diff-sign {
+  flex: 0 0 auto;
+  width: 12px;
+  text-align: center;
+  color: var(--fg-dim);
+}
+
+.diff-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.md-path {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.md-path input {
+  flex: 1;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  padding: 3px 6px;
+}
+
+.md-path button {
+  background: var(--bg);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 2px 10px;
+}
+
+.md-path button:disabled {
+  color: var(--fg-dim);
+  cursor: default;
+}
+
+.md-plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  font:
+    12px/1.5 'SF Mono',
+    Menlo,
+    monospace;
+}
+
+.md-rendered {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.md-rendered h1,
+.md-rendered h2,
+.md-rendered h3 {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 3px;
+}
+
+.md-rendered a {
+  color: var(--accent);
+}
+
+.md-rendered code {
+  background: var(--bg-panel);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-family: 'SF Mono', Menlo, monospace;
+}
+
+.md-rendered pre {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.md-rendered pre code {
+  background: none;
+  padding: 0;
+}

@@ -1,18 +1,62 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import { usePanes } from './usePanes.ts';
+import { usePanes, type Pane } from './usePanes.ts';
+
+const terminal = (session: string): Pane => ({
+  kind: 'terminal',
+  id: session,
+  title: session,
+  session,
+});
 
 test('toggle opens then closes a pane; close removes it', () => {
   const { result } = renderHook(() => usePanes());
 
-  act(() => result.current.toggle('chat-a', 'a'));
-  act(() => result.current.toggle('chat-b', 'b'));
-  expect(result.current.panes.map((pane) => pane.session)).toEqual(['chat-a', 'chat-b']);
+  act(() => result.current.toggle(terminal('chat-a')));
+  act(() => result.current.toggle(terminal('chat-b')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a', 'chat-b']);
 
-  act(() => result.current.toggle('chat-a', 'a'));
-  expect(result.current.panes.map((pane) => pane.session)).toEqual(['chat-b']);
+  act(() => result.current.toggle(terminal('chat-a')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-b']);
 
   act(() => result.current.close('chat-b'));
   expect(result.current.panes).toEqual([]);
+});
+
+test('diff and markdown panes coexist with terminals, keyed by id', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.toggle(terminal('chat-a')));
+  act(() =>
+    result.current.toggle({
+      kind: 'diff',
+      id: 'diff:depot/main',
+      title: 'diff · main',
+      project: 'depot',
+      workspace: 'main',
+    }),
+  );
+  act(() =>
+    result.current.toggle({
+      kind: 'markdown',
+      id: 'md:depot/main',
+      title: 'md · main',
+      project: 'depot',
+      workspace: 'main',
+    }),
+  );
+
+  expect(result.current.panes.map((pane) => pane.kind)).toEqual(['terminal', 'diff', 'markdown']);
+
+  act(() =>
+    result.current.toggle({
+      kind: 'diff',
+      id: 'diff:depot/main',
+      title: 'x',
+      project: 'depot',
+      workspace: 'main',
+    }),
+  );
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a', 'md:depot/main']);
 });

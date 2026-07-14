@@ -85,6 +85,8 @@ const defaults = {
   onCreatePr: () => {},
   onStartDev: () => {},
   onStopDev: () => {},
+  onOpenDiff: () => {},
+  onOpenMarkdown: () => {},
   prBadges: {},
   setupLogs: {},
 };
@@ -319,6 +321,33 @@ test('no run control for a project without a dev command', () => {
   render(<Tree tree={tree} openSessions={new Set()} {...defaults} />);
 
   expect(screen.queryByTitle('run dev server in main')).toBeNull();
+});
+
+test('the diff and md controls open their panes for a live workspace', () => {
+  const onOpenDiff = vi.fn();
+  const onOpenMarkdown = vi.fn();
+  render(
+    <Tree
+      tree={fixture}
+      openSessions={new Set()}
+      {...defaults}
+      onOpenDiff={onOpenDiff}
+      onOpenMarkdown={onOpenMarkdown}
+    />,
+  );
+
+  fireEvent.click(screen.getByTitle('diff for main'));
+  fireEvent.click(screen.getByTitle('markdown in main'));
+
+  expect(onOpenDiff).toHaveBeenCalledWith('depot', 'main');
+  expect(onOpenMarkdown).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('a missing workspace gets no diff or md control', () => {
+  render(<Tree tree={fixture} openSessions={new Set()} {...defaults} />);
+
+  expect(screen.queryByTitle('diff for gone')).toBeNull();
+  expect(screen.queryByTitle('markdown in gone')).toBeNull();
 });
 
 test('the terminal control launches the terminal profile', () => {
