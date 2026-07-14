@@ -306,6 +306,40 @@ def test_dev_session_live_is_true_when_reserved_name_exists(socket: str) -> None
     assert tmux.dev_session_live(socket, "depot", "main") is True
 
 
+def test_session_env_var_reads_injected_value(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(
+        [
+            "tmux",
+            "-L",
+            socket,
+            "new-session",
+            "-d",
+            "-s",
+            "dev-p--w",
+            "-e",
+            "DEPOT_PORT=43123",
+            "sleep 30",
+        ],
+        check=True,
+    )
+
+    assert tmux.session_env_var(socket, "dev-p--w", "DEPOT_PORT") == "43123"
+
+
+def test_session_env_var_is_none_for_unset_var(socket: str) -> None:
+    tmux.ensure_server(socket)
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "dev-p--w"], check=True)
+
+    assert tmux.session_env_var(socket, "dev-p--w", "DEPOT_PORT") is None
+
+
+def test_session_env_var_is_none_for_missing_session(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    assert tmux.session_env_var(socket, "no-such", "DEPOT_PORT") is None
+
+
 def test_set_global_option_is_readable_back(socket: str) -> None:
     tmux.ensure_server(socket)
 

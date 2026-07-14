@@ -7,8 +7,11 @@ import {
   fetchPrStatus,
   fetchTree,
   launchChat,
+  startDevServer,
+  stopDevServer,
   trashWorkspace,
   unarchiveWorkspace,
+  type DevConflict,
   type Tree as TreeData,
 } from './api.ts';
 import { Tree } from './components/Tree.tsx';
@@ -158,6 +161,70 @@ export function App() {
     [],
   );
 
+  const devSession = useCallback(
+    (project: string, workspace: string) =>
+      tree?.projects
+        .find((candidate) => candidate.name === project)
+        ?.workspaces.find((candidate) => candidate.name === workspace)?.dev_server?.session,
+    [tree],
+  );
+
+  const openDevServer = useCallback(
+    (project: string, workspace: string) =>
+      startDevServer(project, workspace).then((dev) => {
+        toggle(dev.session, `dev · ${workspace}`);
+        refresh();
+      }),
+    [refresh, toggle],
+  );
+
+  const handleStartDev = useCallback(
+    (project: string, workspace: string) => {
+      openDevServer(project, workspace).catch((cause: unknown) => {
+        const detail = (cause as { detail?: DevConflict }).detail;
+        // Already up (stale tree / double-click) — nothing to do but resync so its pill shows.
+        if (detail?.reason === 'already_running') {
+          refresh();
+          return;
+        }
+        // single_instance: another workspace holds the one slot — offer stop-and-start.
+        if (detail?.reason === 'single_instance' && detail.running_workspace) {
+          const running = detail.running_workspace;
+          if (
+            window.confirm(
+              `${project} runs one dev server at a time — "${running}" is up. ` +
+                `Stop it and start "${workspace}"?`,
+            )
+          ) {
+            const runningSession = devSession(project, running);
+            stopDevServer(project, running)
+              .then(() => {
+                if (runningSession) close(runningSession);
+                return openDevServer(project, workspace);
+              })
+              .catch((next: unknown) => setError(String(next)));
+          }
+          return;
+        }
+        setError(String(cause));
+      });
+    },
+    [openDevServer, refresh, devSession, close],
+  );
+
+  const handleStopDev = useCallback(
+    (project: string, workspace: string) => {
+      const session = devSession(project, workspace);
+      stopDevServer(project, workspace)
+        .then(() => {
+          if (session) close(session);
+          refresh();
+        })
+        .catch((cause: unknown) => setError(String(cause)));
+    },
+    [close, refresh, devSession],
+  );
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -177,6 +244,8 @@ export function App() {
             onUnarchive={handleUnarchive}
             onTrash={handleTrash}
             onCreatePr={handleCreatePr}
+            onStartDev={handleStartDev}
+            onStopDev={handleStopDev}
           />
         ) : (
           <p className="loading">loading…</p>

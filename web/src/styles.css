@@ -104,6 +104,25 @@ body {
   padding: 0 4px;
 }
 
+.dev-badge {
+  font-size: 10px;
+  margin-left: 6px;
+  cursor: pointer;
+  color: #3fb950;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.dev-badge:hover,
+.dev-badge.open {
+  border-color: var(--accent);
+}
+
+.dev-badge.crashed {
+  color: var(--dead);
+}
+
 .setup-log {
   margin: 4px 0 6px;
   padding: 4px 6px;

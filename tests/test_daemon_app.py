@@ -51,25 +51,32 @@ def init_worktree(root: Path, name: str) -> Path:
     return path
 
 
-def write_registry(tmp_path: Path, worktree_root: Path, archive_cmd: str | None = None) -> Path:
-    project: dict[str, str] = {
+def write_registry(
+    tmp_path: Path,
+    worktree_root: Path,
+    archive_cmd: str | None = None,
+    dev_cmd: str | None = None,
+    single_instance: bool | None = None,
+    extra_profiles: dict[str, dict] | None = None,
+) -> Path:
+    project: dict[str, object] = {
         "repo": str(tmp_path / "repo"),
         "worktree_root": str(worktree_root),
     }
     if archive_cmd is not None:
         project["archive_cmd"] = archive_cmd
+    if dev_cmd is not None:
+        project["dev_cmd"] = dev_cmd
+    if single_instance is not None:
+        project["single_instance"] = single_instance
+    profiles: dict[str, dict] = {
+        "claude": {"launch": "sleep 30", "seed_via": "arg"},
+        "codex": {"launch": "sleep 30", "seed_via": "send_keys"},
+    }
+    if extra_profiles:
+        profiles.update(extra_profiles)
     registry = tmp_path / "projects.yaml"
-    registry.write_text(
-        yaml.safe_dump(
-            {
-                "projects": {"testproj": project},
-                "profiles": {
-                    "claude": {"launch": "sleep 30", "seed_via": "arg"},
-                    "codex": {"launch": "sleep 30", "seed_via": "send_keys"},
-                },
-            }
-        )
-    )
+    registry.write_text(yaml.safe_dump({"projects": {"testproj": project}, "profiles": profiles}))
     return registry
 
 
@@ -834,6 +841,290 @@ def test_pr_status_endpoint_returns_gh_status(
     )
 
     assert client.get("/api/workspaces/testproj/main/pr").json() == {"status": "#5 open"}
+
+
+# --- task 08: dev servers + ad-hoc terminals ------------------------------
+
+
+def dev_client(
+    tmp_path: Path,
+    env: DaemonEnv,
+    *,
+    single_instance: bool,
+    workspaces: tuple[str, ...] = ("main",),
+    dev_cmd: str = "sleep 30",
+) -> TestClient:
+    root = tmp_path / "workspaces"
+    for workspace in workspaces:
+        init_worktree(root, workspace)
+    registry = write_registry(tmp_path, root, dev_cmd=dev_cmd, single_instance=single_instance)
+    return TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+
+def show_env(env: DaemonEnv, session: str) -> str:
+    return subprocess.run(
+        ["tmux", "-L", env.socket, "show-environment", "-t", session],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def test_start_dev_server_creates_tagged_session_with_port(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    try:
+        response = post_json(client, "/api/dev-servers/testproj/main/start")
+
+        assert response.status_code == 201
+        body = response.json()
+        assert body["session"] == "dev-testproj--main"
+        assert body["state"] == "running"
+        assert 43000 <= body["port"] < 44000
+        assert tmux.get_session_option(env.socket, body["session"], tmux.DEV_TAG) is not None
+        assert f"DEPOT_PORT={body['port']}" in show_env(env, body["session"])
+    finally:
+        kill(env)
+
+
+def test_start_dev_server_without_dev_cmd_is_400(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = launch_client(tmp_path, env)  # registry project has no dev_cmd
+
+    response = post_json(client, "/api/dev-servers/testproj/main/start")
+
+    assert response.status_code == 400
+
+
+def test_start_dev_server_unknown_target_is_404(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    try:
+        assert post_json(client, "/api/dev-servers/nope/main/start").status_code == 404
+        assert post_json(client, "/api/dev-servers/testproj/nope/start").status_code == 404
+    finally:
+        kill(env)
+
+
+def test_second_start_in_single_instance_project_is_409(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=True, workspaces=("main", "other"))
+    try:
+        assert post_json(client, "/api/dev-servers/testproj/main/start").status_code == 201
+
+        response = post_json(client, "/api/dev-servers/testproj/other/start")
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["reason"] == "single_instance"
+        assert detail["running_workspace"] == "main"
+    finally:
+        kill(env)
+
+
+def test_non_single_instance_project_runs_concurrently(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False, workspaces=("main", "other"))
+    try:
+        assert post_json(client, "/api/dev-servers/testproj/main/start").status_code == 201
+        assert post_json(client, "/api/dev-servers/testproj/other/start").status_code == 201
+    finally:
+        kill(env)
+
+
+def test_start_when_already_running_is_409_already_running(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    try:
+        assert post_json(client, "/api/dev-servers/testproj/main/start").status_code == 201
+
+        response = post_json(client, "/api/dev-servers/testproj/main/start")
+
+        assert response.status_code == 409
+        assert response.json()["detail"]["reason"] == "already_running"
+    finally:
+        kill(env)
+
+
+def test_stop_kills_the_dev_session(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    try:
+        post_json(client, "/api/dev-servers/testproj/main/start")
+        assert tmux.has_session(env.socket, "dev-testproj--main") is True
+
+        response = post_json(client, "/api/dev-servers/testproj/main/stop")
+
+        assert response.status_code == 200
+        assert tmux.has_session(env.socket, "dev-testproj--main") is False
+    finally:
+        kill(env)
+
+
+def _free_localhost_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _await_listening(port: int, *, listening: bool, tries: int = 250) -> bool:
+    import socket
+    import time
+
+    for _ in range(tries):
+        with socket.socket() as probe:
+            is_listening = probe.connect_ex(("127.0.0.1", port)) == 0
+        if is_listening == listening:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_stop_frees_a_dev_servers_child_process_port(tmp_path: Path) -> None:
+    # Real dev servers (e.g. smoke-screen) background their web/API child under the shell that
+    # tmux runs and `wait`. Stop = kill-session, which hangs up the pane's whole process group —
+    # not just the parent shell. This guards against a regression to a parent-only kill that would
+    # orphan those children and leave their (often pinned) ports held.
+    env = make_env(state_dir=tmp_path)
+    port = _free_localhost_port()
+    dev_cmd = f"python3 -m http.server {port} --bind 127.0.0.1 & wait"
+    client = dev_client(tmp_path, env, single_instance=False, dev_cmd=dev_cmd)
+    try:
+        assert post_json(client, "/api/dev-servers/testproj/main/start").status_code == 201
+        # The port is held by a CHILD of the pane's shell, not the shell itself.
+        assert _await_listening(port, listening=True), "dev server child never bound its port"
+
+        assert post_json(client, "/api/dev-servers/testproj/main/stop").status_code == 200
+
+        assert _await_listening(port, listening=False), "stop orphaned the child — port still held"
+    finally:
+        kill(env)  # tears down the pane group too, so a failed assertion can't leak the child
+
+
+def test_stop_never_kills_an_untagged_session_in_the_reserved_name(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    session = tmux.dev_session_name("testproj", "main")
+    # A collision occupying the reserved name but NOT tagged @depot_dev — not provably ours.
+    subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", session], check=True)
+    try:
+        response = post_json(client, "/api/dev-servers/testproj/main/stop")
+
+        assert response.status_code == 200
+        assert tmux.has_session(env.socket, session) is True  # guarded: never force-killed
+    finally:
+        kill(env)
+
+
+async def _asgi_status(app, method: str, path: str, port: int) -> int:
+    # Drive the ASGI app directly so two requests share ONE event loop and genuinely overlap —
+    # a TestClient/thread pair would each run its own loop, and the asyncio dev_start_lock only
+    # serializes coroutines on the same loop.
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", f"localhost:{port}".encode()),
+            (b"origin", f"http://localhost:{port}".encode()),
+        ],
+        "server": ("localhost", port),
+        "client": ("127.0.0.1", 5555),
+    }
+    messages = iter([{"type": "http.request", "body": b"", "more_body": False}])
+
+    async def receive():
+        return next(messages, {"type": "http.disconnect"})
+
+    captured: dict[str, int] = {}
+
+    async def send(message) -> None:
+        if message["type"] == "http.response.start":
+            captured["status"] = message["status"]
+
+    await app(scope, receive, send)
+    return captured["status"]
+
+
+def test_concurrent_single_instance_starts_yield_one_201_and_one_409(tmp_path: Path) -> None:
+    import asyncio
+
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    for workspace in ("main", "other"):
+        init_worktree(root, workspace)
+    registry = write_registry(tmp_path, root, dev_cmd="sleep 30", single_instance=True)
+    app = create_app(env, projects_path=registry)
+
+    async def race() -> list[int]:
+        return sorted(
+            await asyncio.gather(
+                _asgi_status(app, "POST", "/api/dev-servers/testproj/main/start", env.port),
+                _asgi_status(app, "POST", "/api/dev-servers/testproj/other/start", env.port),
+            )
+        )
+
+    try:
+        # dev_start_lock makes the single_instance check-and-create atomic per project: exactly
+        # one start wins, the other is rejected — never two live servers.
+        assert asyncio.run(race()) == [201, 409]
+    finally:
+        kill(env)
+
+
+def test_tree_surfaces_running_dev_server_and_dev_flag(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = dev_client(tmp_path, env, single_instance=False)
+    try:
+        start = post_json(client, "/api/dev-servers/testproj/main/start").json()
+
+        project = client.get("/api/tree").json()["projects"][0]
+
+        assert project["dev"] is True
+        (workspace,) = project["workspaces"]
+        dev = workspace["dev_server"]
+        assert dev["session"] == "dev-testproj--main"
+        assert dev["state"] == "running"
+        assert dev["port"] == start["port"]
+    finally:
+        kill(env)
+
+
+def test_tree_dev_flag_false_and_dev_server_null_without_dev_cmd(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = launch_client(tmp_path, env)
+
+    project = client.get("/api/tree").json()["projects"][0]
+
+    assert project["dev"] is False
+    assert project["workspaces"][0]["dev_server"] is None
+
+
+def test_tree_splits_agent_and_terminal_profiles(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(
+        tmp_path, root, extra_profiles={"shell": {"launch": "zsh", "agent": False}}
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    tree = client.get("/api/tree").json()
+
+    assert tree["profiles"] == ["claude", "codex"]
+    assert tree["terminal_profiles"] == ["shell"]
 
 
 def test_lifespan_boots_tmux_server_with_options() -> None:

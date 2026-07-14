@@ -16,6 +16,7 @@ function ws(overrides: Partial<WorkspaceNode> & { name: string }): WorkspaceNode
     missing: false,
     archived: false,
     chats: [],
+    dev_server: null,
     ...overrides,
   };
 }
@@ -25,6 +26,7 @@ const fixture: TreeData = {
     {
       name: 'depot',
       repo: '/repo',
+      dev: true,
       workspaces: [
         ws({
           name: 'main',
@@ -69,6 +71,7 @@ const fixture: TreeData = {
     },
   ],
   profiles: ['claude', 'codex'],
+  terminal_profiles: ['shell'],
 };
 
 const defaults = {
@@ -80,6 +83,8 @@ const defaults = {
   onUnarchive: () => {},
   onTrash: () => {},
   onCreatePr: () => {},
+  onStartDev: () => {},
+  onStopDev: () => {},
   prBadges: {},
   setupLogs: {},
 };
@@ -174,11 +179,13 @@ test('an archived workspace shows unarchive, is dimmed, and sorts to the bottom'
       {
         name: 'depot',
         repo: '/repo',
+        dev: false,
         workspaces: [ws({ name: 'zzz-archived', archived: true }), ws({ name: 'aaa-live' })],
       },
     ],
     unassigned: [],
     profiles: [],
+    terminal_profiles: [],
   };
   const { container } = render(
     <Tree tree={tree} openSessions={new Set()} {...defaults} onUnarchive={onUnarchive} />,
@@ -234,6 +241,93 @@ test('the new-workspace form submits a branch through onCreateWorkspace', () => 
   fireEvent.click(screen.getByText('create'));
 
   expect(onCreateWorkspace).toHaveBeenCalledWith('depot', 'feat/new');
+});
+
+test('a run control fires onStartDev for a dev-capable workspace with no server', () => {
+  const onStartDev = vi.fn();
+  render(<Tree tree={fixture} openSessions={new Set()} {...defaults} onStartDev={onStartDev} />);
+
+  fireEvent.click(screen.getByTitle('run dev server in main'));
+
+  expect(onStartDev).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('a running dev server shows its port pill and stop control', () => {
+  const onToggle = vi.fn();
+  const onStopDev = vi.fn();
+  const tree: TreeData = {
+    ...fixture,
+    projects: [
+      {
+        name: 'depot',
+        repo: '/repo',
+        dev: true,
+        workspaces: [
+          ws({
+            name: 'main',
+            dev_server: { session: 'dev-depot--main', state: 'running', port: 43123 },
+          }),
+        ],
+      },
+    ],
+  };
+  render(
+    <Tree
+      tree={tree}
+      openSessions={new Set()}
+      {...defaults}
+      onToggle={onToggle}
+      onStopDev={onStopDev}
+    />,
+  );
+
+  expect(screen.queryByTitle('run dev server in main')).toBeNull();
+  fireEvent.click(screen.getByText('dev :43123'));
+  expect(onToggle).toHaveBeenCalledWith('dev-depot--main', 'dev · main');
+
+  fireEvent.click(screen.getByTitle('stop dev server in main'));
+  expect(onStopDev).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('a crashed dev server renders a crashed pill', () => {
+  const tree: TreeData = {
+    ...fixture,
+    projects: [
+      {
+        name: 'depot',
+        repo: '/repo',
+        dev: true,
+        workspaces: [
+          ws({
+            name: 'main',
+            dev_server: { session: 'dev-depot--main', state: 'crashed', port: 43123 },
+          }),
+        ],
+      },
+    ],
+  };
+  render(<Tree tree={tree} openSessions={new Set()} {...defaults} />);
+
+  expect(screen.getByText('dev ✗')).toBeTruthy();
+});
+
+test('no run control for a project without a dev command', () => {
+  const tree: TreeData = {
+    ...fixture,
+    projects: [{ name: 'depot', repo: '/repo', dev: false, workspaces: [ws({ name: 'main' })] }],
+  };
+  render(<Tree tree={tree} openSessions={new Set()} {...defaults} />);
+
+  expect(screen.queryByTitle('run dev server in main')).toBeNull();
+});
+
+test('the terminal control launches the terminal profile', () => {
+  const onLaunch = vi.fn();
+  render(<Tree tree={fixture} openSessions={new Set()} {...defaults} onLaunch={onLaunch} />);
+
+  fireEvent.click(screen.getByTitle('terminal in main'));
+
+  expect(onLaunch).toHaveBeenCalledWith('depot', 'main', 'shell', '');
 });
 
 test('streamed setup output renders under its workspace', () => {
