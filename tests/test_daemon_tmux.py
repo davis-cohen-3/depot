@@ -173,15 +173,17 @@ def test_new_chat_session_duplicate_name_reports_failure(socket: str, tmp_path) 
 
 def test_pane_state_reports_alive_running_command(socket: str) -> None:
     tmux.ensure_server(socket)
-    subprocess.run(
-        ["tmux", "-L", socket, "new-session", "-d", "-s", "chat-a", "sleep 30"], check=True
-    )
+    states = []
+    for index in range(20):
+        session = f"chat-{index}"
+        subprocess.run(
+            ["tmux", "-L", socket, "new-session", "-d", "-s", session, "sleep 30"], check=True
+        )
+        states.append(tmux.pane_state(socket, session))
 
-    state = tmux.pane_state(socket, "chat-a")
-
-    assert state.dead is False
-    assert state.exit_status is None
-    assert "sleep" in state.command
+    assert all(state.dead is False for state in states)
+    assert all(state.exit_status is None for state in states)
+    assert all("sleep" in state.command for state in states)
 
 
 def test_pane_state_reports_dead_with_exit_status(socket: str) -> None:
