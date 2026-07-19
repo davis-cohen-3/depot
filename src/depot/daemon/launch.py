@@ -5,11 +5,13 @@ from __future__ import annotations
 import shlex
 import shutil
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from depot.config import Profile
 from depot.daemon import tmux
 from depot.daemon.store import Chat, Store
+from depot.providers import ProviderRegistry, default_provider_registry
 
 
 _ORIENTATION_SEED = (
@@ -58,9 +60,14 @@ def launch_chat(
     profile: Profile,
     prompt: str,
     now: str,
+    provider_registry: ProviderRegistry | None = None,
 ) -> tuple[Chat | None, str]:
     if "\x00" in prompt:
         return None, "prompt contains a null byte"
+    resolution = (provider_registry or default_provider_registry()).resolve(profile)
+    if not resolution.available or resolution.launch is None:
+        return None, resolution.error or f"profile {profile.name!r} is unavailable"
+    profile = replace(profile, launch=resolution.launch)
     workspace_initialized = (Path(workspace_path) / ".workspace" / "workspace.md").is_file()
     effective_prompt = (
         orientation_seed(prompt)

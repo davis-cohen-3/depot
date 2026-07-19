@@ -25,8 +25,52 @@ case "$DEPOT_ENV" in
   *) echo "DEPOT_ENV must be prod or dev (got '$DEPOT_ENV')" >&2; exit 2 ;;
 esac
 
-command -v tailscale >/dev/null 2>&1 || { echo "tailscale not found on PATH" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found on PATH" >&2; exit 2; }
+
+if command -v tailscale >/dev/null 2>&1; then
+  TAILSCALE_BIN="$(command -v tailscale)"
+else
+  TAILSCALE_BIN="${DEPOT_TAILSCALE_APP:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+  [ -x "$TAILSCALE_BIN" ] || {
+    echo "tailscale CLI not found on PATH or in the standalone macOS app" >&2
+    exit 2
+  }
+  export TAILSCALE_BE_CLI=1
+fi
+
+tailscale() {
+  "$TAILSCALE_BIN" "$@"
+}
+
+bootstrap_launch_agent() {
+  local domain="$1" plist="$2" attempt=1 output status
+  while [ "$attempt" -le 5 ]; do
+    if output="$(launchctl bootstrap "$domain" "$plist" 2>&1)"; then
+      return 0
+    else
+      status=$?
+    fi
+    if [ "$attempt" -eq 5 ]; then
+      [ -n "$output" ] && echo "$output" >&2
+      return "$status"
+    fi
+    sleep 0.1
+    attempt=$((attempt + 1))
+  done
+}
+
+wait_for_daemon() {
+  local health_url="$1" attempt=1
+  while [ "$attempt" -le 40 ]; do
+    if curl -fsS --max-time 1 "$health_url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.25
+    attempt=$((attempt + 1))
+  done
+  echo "daemon did not become healthy at ${health_url} within 10 seconds" >&2
+  return 1
+}
 
 # Emit the funnel state as a word: "off", "on", or "unknown" (empty / unparseable / unexpected
 # output). Uses stdout — NOT the exit code — so a parse failure can't be mistaken for "off".
@@ -103,10 +147,18 @@ require_funnel_off "after serve"
 # then restart the daemon so the Origin/Host guard trusts the tailnet host.
 PLIST="$HOME/Library/LaunchAgents/com.depot.daemon.plist"
 if [ -f "$PLIST" ]; then
-  /usr/libexec/PlistBuddy -c "Add :EnvironmentVariables:DEPOT_TS_HOST string ${TS_HOST}" "$PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Set :EnvironmentVariables:DEPOT_TS_HOST ${TS_HOST}" "$PLIST"
-  launchctl kickstart -k "gui/$(id -u)/com.depot.daemon" || true
-  echo "set DEPOT_TS_HOST=${TS_HOST} in ${PLIST} and restarted the daemon"
+  CURRENT_TS_HOST="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:DEPOT_TS_HOST" "$PLIST" 2>/dev/null || true)"
+  if [ "$CURRENT_TS_HOST" != "$TS_HOST" ]; then
+    /usr/libexec/PlistBuddy -c "Add :EnvironmentVariables:DEPOT_TS_HOST string ${TS_HOST}" "$PLIST" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Set :EnvironmentVariables:DEPOT_TS_HOST ${TS_HOST}" "$PLIST"
+    SERVICE="gui/$(id -u)/com.depot.daemon"
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
+    bootstrap_launch_agent "gui/$(id -u)" "$PLIST"
+    echo "set DEPOT_TS_HOST=${TS_HOST} in ${PLIST} and reloaded the daemon"
+  else
+    echo "DEPOT_TS_HOST=${TS_HOST} is already configured in ${PLIST}"
+  fi
+  wait_for_daemon "${TARGET}/api/health"
 else
   echo "NOTE: ${PLIST} not found — set DEPOT_TS_HOST=${TS_HOST} in the daemon env yourself." >&2
 fi

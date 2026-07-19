@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -11,8 +14,12 @@ from typing import TextIO
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from depot.config import DEFAULT_CONFIG_PATH
 from depot.daemon.env import resolve_env
 from depot.daemon.store import Store
+from depot.doctor import inspect_installation
+from depot.install import install_launch_agent
+from depot.providers import default_provider_registry
 from depot.workspace.errors import WorkspaceError
 from depot.workspace.models import ValidationReport
 from depot.workspace.service import WorkspaceService
@@ -46,6 +53,14 @@ class RegisterInput(BaseModel):
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="depot")
     commands = parser.add_subparsers(dest="surface", required=True)
+    doctor = commands.add_parser("doctor")
+    doctor.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    doctor.add_argument("--json", action="store_true")
+    install = commands.add_parser("install")
+    install.add_argument("--project-root", type=Path, required=True)
+    install.add_argument("--uv", type=Path)
+    install.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    install.add_argument("--json", action="store_true")
     workspace = commands.add_parser("workspace")
     workspace.add_argument("--root", type=Path, default=Path.cwd())
     workspace.add_argument("--json", action="store_true")
@@ -94,8 +109,67 @@ def run(
     stdin: TextIO,
     stdout: TextIO,
     stderr: TextIO,
+    installer=install_launch_agent,
 ) -> int:
     args = _parser().parse_args(argv)
+    if args.surface == "doctor":
+        report = inspect_installation(args.config, default_provider_registry())
+        data = asdict(report)
+        if args.json:
+            stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
+        else:
+            stdout.write(f"Config: {report.config_path}\n")
+            for provider in report.providers:
+                status = "ready" if provider.available else "unavailable"
+                detail = provider.executable or provider.error or "unknown"
+                stdout.write(f"Provider {provider.name}: {status} ({detail})\n")
+            tailscale_status = report.tailscale.state or (
+                "available" if report.tailscale.available else "unavailable"
+            )
+            tailscale_detail = (
+                report.tailscale.serve_url
+                or report.tailscale.error
+                or report.tailscale.executable
+                or "unknown"
+            )
+            stdout.write(f"Tailscale: {tailscale_status} ({tailscale_detail})\n")
+            daemon_status = "ready" if report.daemon.reachable else "unavailable"
+            daemon_detail = report.daemon.error or report.daemon.url
+            stdout.write(f"Daemon: {daemon_status} ({daemon_detail})\n")
+        return 0
+    if args.surface == "install":
+        if not args.config.is_file():
+            stderr.write(f"config_missing: no Depot config at {args.config}\n")
+            return 1
+        uv_command = str(args.uv) if args.uv else shutil.which("uv", path=environ.get("PATH"))
+        if not uv_command:
+            stderr.write("uv_missing: install uv before installing Depot\n")
+            return 1
+        try:
+            result = installer(
+                project_root=args.project_root.resolve(),
+                uv_path=Path(uv_command).absolute(),
+                home=Path(environ.get("HOME") or Path.home()).expanduser(),
+                path_value=environ.get("PATH") or os.defpath,
+                uid=os.getuid(),
+                config_path=args.config.resolve(),
+            )
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            stderr.write(f"install_failed: {error}\n")
+            return 1
+        data = {
+            "plist_path": str(result.plist_path),
+            "action": result.action,
+            "changed": result.changed,
+        }
+        if args.json:
+            stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
+        else:
+            stdout.write(
+                f"Depot daemon {result.action} via {result.plist_path} "
+                f"({'updated' if result.changed else 'unchanged'})\n"
+            )
+        return 0
     env = resolve_env(environ)
     registry = None
     if args.command == "register":

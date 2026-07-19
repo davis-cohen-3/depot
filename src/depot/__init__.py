@@ -5,7 +5,7 @@ import sys
 
 
 def main() -> int | None:
-    if len(sys.argv) > 1 and sys.argv[1] == "workspace":
+    if len(sys.argv) > 1 and sys.argv[1] in {"doctor", "install", "workspace"}:
         from depot.cli import run
 
         return run(

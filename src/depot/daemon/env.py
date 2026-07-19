@@ -16,6 +16,7 @@ class DaemonEnv:
     socket: str
     port: int
     state_dir: Path
+    config_path: Path = Path.home() / ".config" / "depot" / "projects.yaml"
     ts_host: str | None = None
     ntfy_topic: str | None = None
     ntfy_server: str = DEFAULT_NTFY_SERVER
@@ -48,6 +49,11 @@ def resolve_env(environ: Mapping[str, str]) -> DaemonEnv:
             Path(environ["DEPOT_STATE_DIR"]).expanduser()
             if environ.get("DEPOT_STATE_DIR")
             else Path.home() / ".local" / "state" / f"depot{suffix}"
+        ),
+        config_path=(
+            Path(environ["DEPOT_CONFIG_PATH"]).expanduser()
+            if environ.get("DEPOT_CONFIG_PATH")
+            else Path.home() / ".config" / "depot" / "projects.yaml"
         ),
         ts_host=environ.get("DEPOT_TS_HOST") or None,
         ntfy_topic=environ.get("DEPOT_NTFY_TOPIC") or None,

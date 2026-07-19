@@ -11,6 +11,7 @@ from depot.config import Profile
 from depot.daemon import tmux
 from depot.daemon.launch import launch_chat, render_command
 from depot.daemon.store import Store
+from depot.providers import ProviderAdapter, ProviderRegistry
 
 NOW = "2026-07-12T10:00:00+00:00"
 
@@ -83,7 +84,11 @@ def do_launch(
     profile: Profile,
     prompt: str = "",
     workspace_path: Path | None = None,
+    provider_registry: ProviderRegistry | None = None,
 ):
+    provider_args = (
+        {"provider_registry": provider_registry} if provider_registry is not None else {}
+    )
     return launch_chat(
         store,
         socket,
@@ -95,6 +100,7 @@ def do_launch(
         profile=profile,
         prompt=prompt,
         now=NOW,
+        **provider_args,
     )
 
 
@@ -162,6 +168,41 @@ def test_launch_send_keys_mode_stores_pending_seed(socket: str, tmp_path: Path) 
 
     assert error == "" and chat is not None
     assert store.pending_seed(chat.id) == "do the thing"
+    assert tmux.has_session(socket, chat.tmux_session) is True
+
+
+def test_launch_resolves_auto_profile_before_starting_tmux(socket: str, tmp_path: Path) -> None:
+    executable = tmp_path / "native-agent"
+    executable.write_text("#!/bin/sh\nsleep 30\n")
+    executable.chmod(0o755)
+    registry = ProviderRegistry(
+        adapters=(
+            ProviderAdapter(
+                name="future-agent",
+                command_names=("future-agent",),
+                application_paths=(executable,),
+                launch_template="{executable}",
+            ),
+        ),
+        which=lambda _: None,
+    )
+    store = Store(tmp_path / "depot.db")
+    profile = Profile(
+        name="future-agent",
+        launch="auto",
+        seed_via="send_keys",
+    )
+
+    chat, error = do_launch(
+        store,
+        socket,
+        tmp_path,
+        profile,
+        provider_registry=registry,
+    )
+
+    assert error == ""
+    assert chat is not None
     assert tmux.has_session(socket, chat.tmux_session) is True
 
 

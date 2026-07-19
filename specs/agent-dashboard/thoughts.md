@@ -68,6 +68,15 @@
   (tailnet-only; Tailscale provides identity + TLS), resolving the Phase-1 open fork.
   The messaging-bridge path is rejected as the interaction surface, kept only as the dumb
   push channel (ntfy).
+- DECISION (provider extensibility, Davis, 2026-07-19) — installation, diagnostics, and chat
+  launch consume an **internal provider registry** with built-in native adapters and a configurable
+  generic-terminal adapter. Agent profiles compose adapter, runtime command/environment, and model
+  endpoint so Gemini, Kimi, future CLIs, and local-model harnesses do not add provider branches to
+  Depot core. Hardcoded Claude/Codex installation lost because it repeats the current portability
+  failure; a public plugin ABI lost because packaging/versioning would delay dogfooding. Preserve
+  capability manifests as the seam for external plugins later. A local inference server alone is
+  not a Depot agent: an explicit native coding-agent CLI remains the tmux process, and opening Depot
+  never starts either an agent CLI or model server.
 
 ## Grilling thread (2026-07-11)
 

@@ -248,6 +248,26 @@ def test_tree_joins_registry_worktrees_and_live_chats(tmp_path: Path) -> None:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
 
+def test_app_uses_config_path_from_daemon_environment(tmp_path: Path) -> None:
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = DaemonEnv(
+        name="dev",
+        socket=f"depot-test-{uuid.uuid4().hex[:8]}",
+        port=33769,
+        state_dir=state_dir,
+        config_path=registry,
+    )
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    tree = client.get("/api/tree").json()
+
+    assert [project["name"] for project in tree["projects"]] == ["testproj"]
+
+
 def test_tree_surfaces_recorded_transition_state(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"

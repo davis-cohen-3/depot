@@ -114,7 +114,7 @@ class Monitor:
             tail=tail,
             last_output_at=last_output_at,
             now=self.monotonic(),
-            patterns=patterns_for(profile.launch),
+            patterns=patterns_for(profile.launch, provider=profile.provider),
             idle_seconds=self.idle_seconds,
         )
 

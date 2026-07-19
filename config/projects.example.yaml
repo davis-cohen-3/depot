@@ -17,6 +17,13 @@ profiles:
     launch: claude {prompt}
     seed_via: arg
     agent: true
+  # Built-in adapters may discover their native executable. Codex checks PATH first, then the
+  # executable bundled with ChatGPT.app. Future adapters can add candidates without installer
+  # branches; explicit commands remain authoritative for custom and local-model harnesses.
+  codex:
+    launch: auto
+    seed_via: send_keys
+    provider: codex
   # Ad-hoc terminal: a plain shell in a workspace, surfaced as a distinct "Terminal" affordance.
   # agent: false keeps the classifier/notifier off it — a shell at its prompt is not needs-input.
   shell:

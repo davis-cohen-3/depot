@@ -92,6 +92,10 @@ def test_patterns_resolve_through_an_absolute_path() -> None:
     assert patterns_for("/opt/homebrew/bin/claude --resume") == patterns_for("claude")
 
 
+def test_patterns_for_auto_launch_use_provider_identity() -> None:
+    assert patterns_for("auto", provider="codex") == patterns_for("codex")
+
+
 def test_patterns_for_unknown_binary_is_empty() -> None:
     assert patterns_for("zsh") == []
     assert patterns_for("") == []

@@ -1,0 +1,156 @@
+import os
+import plistlib
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class InstallResult:
+    plist_path: Path
+    action: str
+    changed: bool
+
+
+def _bootstrap_launch_agent(
+    *,
+    domain: str,
+    plist_path: Path,
+    runner,
+    sleeper,
+    attempts: int = 5,
+) -> None:
+    command = ["launchctl", "bootstrap", domain, str(plist_path)]
+    last_result = None
+    for attempt in range(attempts):
+        last_result = runner(command, capture_output=True, text=True)
+        if last_result.returncode == 0:
+            return
+        if attempt + 1 < attempts:
+            sleeper(0.1)
+    assert last_result is not None
+    raise subprocess.CalledProcessError(
+        last_result.returncode,
+        command,
+        output=last_result.stdout,
+        stderr=last_result.stderr,
+    )
+
+
+def render_launch_agent(
+    *,
+    project_root: Path,
+    uv_path: Path,
+    home: Path,
+    path_value: str,
+    config_path: Path | None = None,
+    ts_host: str | None = None,
+) -> bytes:
+    state_dir = home / ".local" / "state" / "depot"
+    environment = {
+        "DEPOT_ENV": "prod",
+        "PATH": path_value,
+    }
+    if config_path is not None:
+        environment["DEPOT_CONFIG_PATH"] = str(config_path)
+    if ts_host is not None:
+        environment["DEPOT_TS_HOST"] = ts_host
+    return plistlib.dumps(
+        {
+            "Label": "com.depot.daemon",
+            "ProgramArguments": [
+                str(uv_path),
+                "run",
+                "--project",
+                str(project_root),
+                "python",
+                "-m",
+                "depot.daemon",
+            ],
+            "WorkingDirectory": str(project_root),
+            "EnvironmentVariables": environment,
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(state_dir / "daemon.log"),
+            "StandardErrorPath": str(state_dir / "daemon.err.log"),
+        },
+        sort_keys=False,
+    )
+
+
+def install_launch_agent(
+    *,
+    project_root: Path,
+    uv_path: Path,
+    home: Path,
+    path_value: str,
+    uid: int,
+    config_path: Path | None = None,
+    runner=subprocess.run,
+    sleeper=time.sleep,
+) -> InstallResult:
+    if not project_root.is_dir():
+        raise ValueError(f"Depot project root is not a directory: {project_root}")
+    if not uv_path.is_file() or not os.access(uv_path, os.X_OK):
+        raise ValueError(f"uv executable is unavailable: {uv_path}")
+    launch_agents = home / "Library" / "LaunchAgents"
+    state_dir = home / ".local" / "state" / "depot"
+    launch_agents.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    plist_path = launch_agents / "com.depot.daemon.plist"
+    ts_host = None
+    if plist_path.exists():
+        try:
+            installed = plistlib.loads(plist_path.read_bytes())
+            ts_host = (installed.get("EnvironmentVariables") or {}).get("DEPOT_TS_HOST")
+        except plistlib.InvalidFileException:
+            pass
+    rendered = render_launch_agent(
+        project_root=project_root,
+        uv_path=uv_path,
+        home=home,
+        path_value=path_value,
+        config_path=config_path,
+        ts_host=ts_host,
+    )
+    changed = not plist_path.exists() or plist_path.read_bytes() != rendered
+    if changed:
+        descriptor, temporary_name = tempfile.mkstemp(dir=launch_agents, prefix=".depot-plist-")
+        temporary_path = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as temporary:
+                temporary.write(rendered)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary_path, plist_path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+    service = f"gui/{uid}/com.depot.daemon"
+    present = runner(
+        ["launchctl", "print", service],
+        capture_output=True,
+        text=True,
+    )
+    if present.returncode == 0 and changed:
+        runner(["launchctl", "bootout", service], check=True)
+        _bootstrap_launch_agent(
+            domain=f"gui/{uid}",
+            plist_path=plist_path,
+            runner=runner,
+            sleeper=sleeper,
+        )
+        action = "rebootstrapped"
+    elif present.returncode == 0:
+        runner(["launchctl", "kickstart", "-k", service], check=True)
+        action = "kickstarted"
+    else:
+        _bootstrap_launch_agent(
+            domain=f"gui/{uid}",
+            plist_path=plist_path,
+            runner=runner,
+            sleeper=sleeper,
+        )
+        action = "bootstrapped"
+    return InstallResult(plist_path=plist_path, action=action, changed=changed)

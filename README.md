@@ -1,15 +1,31 @@
 # Depot
 
-A terminal dashboard for managing git worktrees, dev servers, and PRs across all projects —
-replaces conductor.build. Built with [Textual](https://textual.textualize.io/).
+A local-first web workspace for managing Git worktrees, native coding-agent terminals, dev
+servers, and project context. Depot keeps Claude, Codex, and future agent CLIs native inside tmux;
+opening Depot never starts an agent process.
 
 ## Setup
 
-```sh
-uv sync
-cp config/projects.example.yaml ~/.config/depot/projects.yaml   # then edit paths for your machine
-uv run depot
-```
+1. Create the machine-local project registry, then edit its repository paths:
+
+   ```sh
+   cp config/projects.example.yaml ~/.config/depot/projects.yaml
+   ```
+
+2. Install dependencies, build the web UI, install/start the persistent macOS daemon, configure
+   private Tailscale Serve, and run diagnostics:
+
+   ```sh
+   make install
+   ```
+
+Run `uv run depot doctor` at any time to inspect configuration, provider resolution, Tailscale,
+and daemon health. Development remains isolated at `make daemon-dev` (port 33769, tmux socket
+`depot-dev`); the installed service uses port 33768 and tmux socket `depot`.
+
+Provider profiles may use `launch: auto` when Depot has a built-in adapter. Explicit commands are
+preserved for custom CLIs and local-model coding harnesses. A model server by itself is not an
+agent process; configure a coding-agent CLI that targets that endpoint.
 
 ## Registry
 
@@ -29,21 +45,8 @@ smoke-screen, whose web/admin ports are pinned for OAuth) — starting one elsew
 stop the running one first. `single_instance: false` (e.g. melting-v1, melting-v2) allows concurrent dev
 servers across worktrees.
 
-## Keybindings
+## Phone access
 
-| Key | Action |
-|-----|--------|
-| `n` | New worktree (prompts for branch, runs `git worktree add` + setup) |
-| `o` | Open shell at the selected worktree (suspends the TUI, resumes on exit) |
-| `r` | Start the dev server for the selected worktree |
-| `l` | View live logs for a running dev server |
-| `p` | `gh pr create` for the selected worktree |
-| `x` | Archive/remove the selected worktree |
-| `R` | Refresh |
-| `q` | Quit |
-
-## Status
-
-v1: worktree/dev-server/PR management across smoke-screen, melting-v1, melting-v2, and harness. Planned next:
-agent launcher (`o` → launch Claude Code/Codex/Hermes instead of a bare shell), harness
-viewer/editor, eventual Life OS hub integration.
+`make install` uses Tailscale Serve for private tailnet-only HTTPS. Public Tailscale Funnel is
+forbidden and the setup script fails closed unless it can prove Funnel is off. Install Tailscale
+on the phone, join the same tailnet, then open the URL printed by `depot doctor`.

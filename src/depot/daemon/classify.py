@@ -29,9 +29,13 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def patterns_for(launch: str) -> list[str]:
+def patterns_for(launch: str, *, provider: str | None = None) -> list[str]:
     # Key prompt patterns off the launch binary, NOT the profile name — an arg-mode and a
     # send_keys profile can both run `claude` under different names and must share its patterns.
+    # Auto-discovered profiles have no binary in their persisted launch value, so their explicit
+    # provider identity is authoritative when it has a known prompt contract.
+    if provider in PROMPT_PATTERNS:
+        return PROMPT_PATTERNS[provider]
     try:
         tokens = shlex.split(launch)
     except ValueError:

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.websockets import WebSocketDisconnect
 
 from depot import pr_status, worktrees
-from depot.config import DEFAULT_CONFIG_PATH, Project, load_profiles, load_projects
+from depot.config import Project, load_profiles, load_projects
 from depot.daemon import artifacts, confine, dev_servers, diff, tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
@@ -80,7 +80,7 @@ class WorkspaceMemoryProjection(BaseModel):
 def create_app(
     env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
 ) -> FastAPI:
-    registry_path = projects_path or DEFAULT_CONFIG_PATH
+    registry_path = projects_path or env.config_path
     dist = web_dist or DEFAULT_WEB_DIST
     bus = EventBus()
 
