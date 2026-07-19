@@ -17,6 +17,7 @@ PROMPT_PATTERNS: dict[str, list[str]] = {
     # Claude Code's rest footer — present when idle at the prompt, replaced by a spinner/status
     # line while it works. Only checked once a pane has gone quiet, which suppresses redraw noise.
     "claude": [r"\?\s*for shortcuts"],
+    "codex": [r"(?m)^› [^\n]+\n(?:[ \t]*\n)*[ \t]{2}\S[^\n]*\s+·\s+[^\n]+$"],
 }
 
 # CSI: ESC [ , parameter bytes 0x30-0x3F (incl. private >< =?), intermediates 0x20-0x2F, final

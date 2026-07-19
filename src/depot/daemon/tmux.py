@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import dataclass
 
 # Shared dev-server session convention. Task 07's trash guard blocks on it; task 08 imports
 # both symbols when it *creates* dev sessions — a rename here breaks 08 at import, by design.
 DEV_TAG = "@depot_dev"
 _SHELL_COMMANDS = {"bash", "dash", "fish", "nu", "sh", "zsh"}
+_SUBMIT_SETTLE_SECONDS = 0.1
 
 
 def dev_session_name(project: str, workspace: str) -> str:
@@ -58,6 +60,7 @@ def send_keys(socket: str, session: str, text: str) -> None:
     # tmux key names (C-c, Enter, ...). A separate Enter submits it. Hotspot: this types into
     # a live, possibly bypass-permissions agent session.
     _run(socket, "send-keys", "-t", session, "-l", "--", text)
+    time.sleep(_SUBMIT_SETTLE_SECONDS)
     _run(socket, "send-keys", "-t", session, "Enter")
 
 

@@ -13,9 +13,9 @@ from depot.daemon.store import Chat, Store
 
 
 _ORIENTATION_SEED = (
-    "First use the depot workspace CLI: run ${DEPOT_CLI:-depot} workspace --root $PWD "
-    "--json orient and use its bounded result to orient to this Depot workspace. Then "
-    "follow the developer's request exactly as written:"
+    "First use the depot workspace CLI: run depot workspace --root . --json orient and "
+    "use its bounded result to orient to this Depot workspace. Then follow the developer's "
+    "request exactly as written:"
 )
 
 

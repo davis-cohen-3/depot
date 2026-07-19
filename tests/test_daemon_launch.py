@@ -182,6 +182,7 @@ def test_seed_orientation_preserves_the_explicit_prompt(socket: str, tmp_path: P
     assert error == "" and chat is not None
     seed = store.pending_seed(chat.id)
     assert "depot workspace" in seed
+    assert "$" not in seed
     assert seed.endswith("Review the design.")
 
 
