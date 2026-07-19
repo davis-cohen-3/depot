@@ -34,6 +34,7 @@ class Project:
 
 
 SEED_MODES = ("arg", "send_keys")
+ORIENT_MODES = ("hook", "seed", "none")
 PROMPT = "{prompt}"
 
 
@@ -74,6 +75,26 @@ class Profile:
     launch: str
     seed_via: str = "arg"
     agent: bool = True
+    provider: str | None = None
+    orient_via: str | None = None
+
+    def __post_init__(self) -> None:
+        provider = self.provider or (self.name if self.agent else None)
+        orient_via = self.orient_via
+        if orient_via is None:
+            if not self.agent:
+                orient_via = "none"
+            elif provider == "claude":
+                orient_via = "hook"
+            else:
+                orient_via = "seed"
+        if orient_via not in ORIENT_MODES:
+            raise ValueError(
+                f"profile {self.name!r}: orient_via must be one of {ORIENT_MODES}, "
+                f"got {orient_via!r}"
+            )
+        object.__setattr__(self, "provider", provider)
+        object.__setattr__(self, "orient_via", orient_via)
 
     @classmethod
     def from_dict(cls, name: str, data: dict) -> "Profile":
@@ -94,7 +115,14 @@ class Profile:
                 f"profile {name!r}: {{prompt}} must sit in an unquoted position — the seeded "
                 f"prompt is already shell-quoted, and wrapping it in quotes reopens shell injection"
             )
-        return cls(name=name, launch=launch, seed_via=seed_via, agent=bool(data.get("agent", True)))
+        return cls(
+            name=name,
+            launch=launch,
+            seed_via=seed_via,
+            agent=bool(data.get("agent", True)),
+            provider=data.get("provider"),
+            orient_via=data.get("orient_via"),
+        )
 
 
 def load_profiles(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Profile]:

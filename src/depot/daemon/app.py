@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.websockets import WebSocketDisconnect
 
 from depot import pr_status, worktrees
@@ -32,6 +32,9 @@ from depot.daemon.monitor import Monitor
 from depot.daemon.reconcile import prune_archived_workspaces, reconcile
 from depot.daemon.store import Chat, Store
 from depot.ports import allocate_port
+from depot.workspace.errors import WorkspaceError
+from depot.workspace.models import HistoryEntry, Orientation, ValidationIssue, WorkspaceMap
+from depot.workspace.service import WorkspaceService
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
 
@@ -49,13 +52,29 @@ class LaunchRequest(BaseModel):
 
 
 class CreateWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     project: str
     branch: str = Field(max_length=255)
+    title: str = Field(min_length=1, max_length=256)
+    objective: str = Field(min_length=1, max_length=4096)
+    base: str = Field(default="origin/main", min_length=1, max_length=255)
 
 
 class PrRequest(BaseModel):
     title: str = Field(default="", max_length=256)
     body: str = Field(default="", max_length=16384)
+
+
+class WorkspaceValidationProjection(BaseModel):
+    valid: bool
+    issues: tuple[ValidationIssue, ...]
+
+
+class WorkspaceMemoryProjection(BaseModel):
+    map: Orientation
+    validation: WorkspaceValidationProjection
+    history: tuple[HistoryEntry, ...]
 
 
 def create_app(
@@ -67,6 +86,13 @@ def create_app(
 
     def store() -> Store:
         return Store(env.state_dir / "depot.db")
+
+    def workspace_service() -> WorkspaceService:
+        return WorkspaceService(
+            state_dir=env.state_dir,
+            clock=lambda: datetime.now(timezone.utc),
+            id_factory=lambda: str(uuid.uuid4()),
+        )
 
     # Per-(project, workspace) mutex on the loop thread. Serializes create/archive/unarchive/
     # trash AND chat-launch for the same target, so a launch can't slip a session past trash's
@@ -191,9 +217,16 @@ def create_app(
             workspaces = []
             for wt in worktrees.discover(project):
                 represented.add(wt.name)
+                registration = manifest.workspace_for_pair(project.name, wt.name)
+                setup = (
+                    manifest.latest_setup_run(registration.id) if registration is not None else None
+                )
                 workspaces.append(
                     {
                         "name": wt.name,
+                        "workspace_id": registration.id if registration else None,
+                        "memory_initialized": (wt.path / ".workspace" / "workspace.md").is_file(),
+                        "setup": asdict(setup) if setup else None,
                         "path": str(wt.path),
                         "branch": wt.branch,
                         "dirty": wt.dirty,
@@ -273,13 +306,26 @@ def create_app(
             wt = next((w for w in worktrees.discover(project) if w.name == body.workspace), None)
             if wt is None:
                 raise HTTPException(404, f"unknown workspace {body.workspace!r}")
+            manifest = store()
+            registration = manifest.workspace_for_pair(project.name, wt.name)
+            setup = manifest.latest_setup_run(registration.id) if registration is not None else None
+            if setup is not None and setup.status != "succeeded":
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "setup_not_ready",
+                        "status": setup.status,
+                        "setup_run_id": setup.id,
+                    },
+                )
             chat, error = launch_chat(
-                store(),
+                manifest,
                 env.socket,
                 project=project.name,
                 workspace=wt.name,
                 workspace_path=str(wt.path),
                 root_path=str(project.repo),
+                depot_env=env.name,
                 profile=profile,
                 prompt=body.prompt.strip(),
                 now=datetime.now(timezone.utc).isoformat(),
@@ -292,6 +338,27 @@ def create_app(
             chat = await asyncio.to_thread(blocking_launch)
         bus.publish({"type": "tree_changed"})
         return {**asdict(chat), "live": True, "state": "unknown"}
+
+    @app.get("/api/workspaces/{project_name}/{workspace_name}/memory")
+    def workspace_memory(project_name: str, workspace_name: str) -> WorkspaceMemoryProjection:
+        project = project_or_404(project_name)
+        worktree = worktree_or_404(project, workspace_name)
+        service = workspace_service()
+        try:
+            orientation = service.orient(root=worktree.path)
+            validation = service.validate(root=worktree.path)
+        except WorkspaceError as error:
+            raise HTTPException(
+                409, detail={"code": error.code, "message": error.message}
+            ) from error
+        return WorkspaceMemoryProjection(
+            map=orientation,
+            validation=WorkspaceValidationProjection(
+                valid=validation.valid,
+                issues=validation.issues,
+            ),
+            history=service.history_list(root=worktree.path),
+        )
 
     @app.post("/api/chats/{chat_id}/close")
     async def close(chat_id: str) -> dict[str, bool]:
@@ -328,24 +395,122 @@ def create_app(
 
         project = await asyncio.to_thread(resolve_and_validate)
 
-        def blocking() -> None:
+        def blocking() -> WorkspaceMap:
             if (project.worktree_root / segment).exists():
                 raise HTTPException(409, f"workspace {segment!r} already exists")
-            ok, message = worktrees.add_worktree(project, body.branch)
+            ok, message = worktrees.add_worktree(project, body.branch, base=body.base)
             if not ok:
                 raise HTTPException(502, message)
-            store().unarchive_workspace(project.name, segment)  # clear any stale archived row
+            target = (project.worktree_root / segment).resolve()
+            service = workspace_service()
+            try:
+                initialized = service.initialize(
+                    root=target,
+                    title=body.title,
+                    objective=body.objective,
+                )
+            except WorkspaceError as error:
+                raise HTTPException(
+                    500, detail={"code": error.code, "message": error.message}
+                ) from error
+            manifest = store()
+            manifest.ensure_workspace(
+                workspace_id=initialized.workspace_id,
+                project=project.name,
+                name=segment,
+                repo_path=str(project.repo.resolve()),
+                worktree_path=str(target),
+                registered_at=initialized.created_at,
+                initialized_at=initialized.created_at,
+            )
+            manifest.unarchive_workspace(project.name, segment)
+            return initialized
 
         async with workspace_lock(project.name, segment):
-            await asyncio.to_thread(blocking)
+            initialized = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         if project.setup_cmd:
-            spawn(_stream_setup(bus, project, segment))
+            spawn(
+                _stream_setup(
+                    bus,
+                    project,
+                    segment,
+                    store=store(),
+                    workspace_id=initialized.workspace_id,
+                    state_dir=env.state_dir,
+                )
+            )
         return {
             "name": segment,
             "path": str(project.worktree_root / segment),
             "branch": body.branch,
+            "workspace_id": initialized.workspace_id,
         }
+
+    @app.post(
+        "/api/workspaces/{project_name}/{workspace_name}/setup/retry",
+        status_code=202,
+    )
+    async def retry_workspace_setup(project_name: str, workspace_name: str) -> dict[str, object]:
+        def reserve() -> tuple[Project, str]:
+            project = project_or_404(project_name)
+            worktree_or_404(project, workspace_name)
+            if not project.setup_cmd:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "setup_not_configured",
+                        "message": "this project has no setup command",
+                    },
+                )
+            manifest = store()
+            registration = manifest.workspace_for_pair(project_name, workspace_name)
+            if registration is None:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "workspace_not_registered",
+                        "message": "initialize and register the workspace before setup",
+                    },
+                )
+            latest = manifest.latest_setup_run(registration.id)
+            if latest is not None and latest.status == "running":
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "setup_already_running",
+                        "setup_run_id": latest.id,
+                    },
+                )
+            run_id = str(uuid.uuid4())
+            log_path = env.state_dir / "setup" / registration.id / f"{run_id}.log"
+            manifest.start_setup_run(
+                run_id=run_id,
+                workspace_id=registration.id,
+                command=project.setup_cmd,
+                log_path=str(log_path),
+                started_at=datetime.now(timezone.utc).isoformat(),
+            )
+            return project, run_id
+
+        async with workspace_lock(project_name, workspace_name):
+            project, run_id = await asyncio.to_thread(reserve)
+            registration = store().workspace_for_pair(project_name, workspace_name)
+            assert registration is not None
+            spawn(
+                _stream_setup(
+                    bus,
+                    project,
+                    workspace_name,
+                    store=store(),
+                    workspace_id=registration.id,
+                    state_dir=env.state_dir,
+                    run_id=run_id,
+                    setup_started=True,
+                )
+            )
+        bus.publish({"type": "tree_changed"})
+        return {"setup_run_id": run_id, "status": "running"}
 
     @app.post("/api/workspaces/{project}/{workspace}/archive")
     async def archive_workspace(project: str, workspace: str) -> dict[str, bool]:
@@ -671,11 +836,35 @@ def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
         bridge.resize(cols=cols, rows=rows)
 
 
-async def _stream_setup(bus: EventBus, project: Project, workspace: str) -> None:
+async def _stream_setup(
+    bus: EventBus,
+    project: Project,
+    workspace: str,
+    *,
+    store: Store | None = None,
+    workspace_id: str | None = None,
+    state_dir: Path | None = None,
+    run_id: str | None = None,
+    setup_started: bool = False,
+) -> None:
     # Off-loop setup run driven ON the loop (servers.py idiom) so each line publishes as it
     # arrives. Frames ride the lossy events bus — advisory; the worktree already exists on disk.
     target = project.worktree_root / workspace
     name = project.name
+    run_id = run_id or str(uuid.uuid4())
+    log_stream = None
+    if store is not None and workspace_id is not None and state_dir is not None:
+        log_path = state_dir / "setup" / workspace_id / f"{run_id}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_stream = log_path.open("a", encoding="utf-8")
+        if not setup_started:
+            store.start_setup_run(
+                run_id=run_id,
+                workspace_id=workspace_id,
+                command=project.setup_cmd or "",
+                log_path=str(log_path),
+                started_at=datetime.now(timezone.utc).isoformat(),
+            )
     try:
         proc = await asyncio.create_subprocess_shell(
             project.setup_cmd or "",
@@ -686,19 +875,39 @@ async def _stream_setup(bus: EventBus, project: Project, workspace: str) -> None
         )
         assert proc.stdout is not None
         async for raw in proc.stdout:
-            line = raw.decode(errors="replace").rstrip()
+            decoded = raw.decode(errors="replace")
+            if log_stream is not None:
+                log_stream.write(decoded)
+                log_stream.flush()
+            line = decoded.rstrip()
             bus.publish(
                 {"type": "setup_output", "project": name, "workspace": workspace, "line": line}
             )
         code = await proc.wait()
         kind = "setup_done" if code == 0 else "setup_failed"
+        if store is not None:
+            store.finish_setup_run(
+                run_id,
+                status="succeeded" if code == 0 else "failed",
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                exit_code=code,
+            )
         bus.publish({"type": kind, "project": name, "workspace": workspace, "code": code})
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "setup stream for %s/%s failed: %r", name, workspace, exc
         )
+        if store is not None:
+            store.finish_setup_run(
+                run_id,
+                status="failed",
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                exit_code=-1,
+            )
         bus.publish({"type": "setup_failed", "project": name, "workspace": workspace, "code": -1})
     finally:
+        if log_stream is not None:
+            log_stream.close()
         bus.publish({"type": "tree_changed"})
 
 

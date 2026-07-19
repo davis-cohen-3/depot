@@ -38,6 +38,12 @@ def test_invalid_depot_env_raises() -> None:
         resolve_env({"DEPOT_ENV": "staging"})
 
 
+def test_explicit_state_dir_overrides_the_environment_default(tmp_path: Path) -> None:
+    env = resolve_env({"DEPOT_ENV": "dev", "DEPOT_STATE_DIR": str(tmp_path)})
+
+    assert env.state_dir == tmp_path
+
+
 def test_allowlists_are_local_only_without_ts_host() -> None:
     env = resolve_env({"DEPOT_ENV": "dev"})
 

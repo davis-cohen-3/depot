@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from depot.daemon.store import Chat, Store
 
 
@@ -224,3 +226,129 @@ def test_migration_adds_trashed_at_to_a_preexisting_chats_table(tmp_path: Path) 
     assert [c.id for c in store.open_chats()] == ["old"]
     store.trash_workspace_chats("depot", "main", at="t2")
     assert store.open_chats() == []
+
+
+def test_migration_backfills_stable_workspace_identity_for_legacy_chats(tmp_path: Path) -> None:
+    db = tmp_path / "depot.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE chats (id TEXT PRIMARY KEY, project TEXT NOT NULL,"
+            " workspace TEXT NOT NULL, profile TEXT NOT NULL, tmux_session TEXT NOT NULL,"
+            " created_at TEXT NOT NULL, closed_at TEXT)"
+        )
+        conn.execute("INSERT INTO chats VALUES ('old','depot','main','claude','chat-x','t',NULL)")
+        conn.commit()
+
+    store = Store(db)
+    chat = store.get_chat("old")
+
+    assert chat.workspace_id
+    workspace = store.get_workspace(chat.workspace_id)
+    assert workspace.project == "depot"
+    assert workspace.name == "main"
+
+
+def test_add_chat_rejects_workspace_identity_for_another_pair(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    workspace_id = "019f77bb-7f19-77a3-9252-2b057256faa7"
+    store.add_chat(
+        Chat(
+            id="chat-main",
+            project="depot",
+            workspace="main",
+            profile="claude",
+            tmux_session="chat-main",
+            created_at="t1",
+            closed_at=None,
+            workspace_id=workspace_id,
+        )
+    )
+
+    with pytest.raises(ValueError, match="workspace identity"):
+        store.add_chat(
+            Chat(
+                id="chat-other",
+                project="depot",
+                workspace="other",
+                profile="codex",
+                tmux_session="chat-other",
+                created_at="t2",
+                closed_at=None,
+                workspace_id=workspace_id,
+            )
+        )
+
+
+def test_ensure_workspace_is_idempotent_and_rejects_conflicting_identity(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    workspace_id = "019f77bb-7f19-77a3-9252-2b057256faa7"
+
+    first = store.ensure_workspace(
+        workspace_id=workspace_id,
+        project="depot",
+        name="main",
+        repo_path="/repo/depot",
+        worktree_path="/worktrees/depot/main",
+        registered_at="t1",
+        initialized_at="t1",
+    )
+    second = store.ensure_workspace(
+        workspace_id=workspace_id,
+        project="depot",
+        name="main",
+        repo_path="/repo/depot",
+        worktree_path="/worktrees/depot/main",
+        registered_at="t2",
+        initialized_at="t2",
+    )
+
+    assert second == first
+    with pytest.raises(ValueError, match="different worktree"):
+        store.ensure_workspace(
+            workspace_id=workspace_id,
+            project="depot",
+            name="main",
+            repo_path="/repo/depot",
+            worktree_path="/worktrees/depot/other",
+            registered_at="t2",
+            initialized_at="t2",
+        )
+    with pytest.raises(ValueError, match="already registered"):
+        store.ensure_workspace(
+            workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+            project="depot",
+            name="main",
+            repo_path="/repo/depot",
+            worktree_path="/worktrees/depot/main",
+            registered_at="t2",
+            initialized_at="t2",
+        )
+
+
+def test_setup_run_state_persists_across_store_restarts(tmp_path: Path) -> None:
+    db = tmp_path / "depot.db"
+    store = Store(db)
+    workspace = store.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa7",
+        project="depot",
+        name="main",
+        repo_path="/repo/depot",
+        worktree_path="/worktrees/depot/main",
+        registered_at="t1",
+        initialized_at="t1",
+    )
+
+    started = store.start_setup_run(
+        run_id="setup-1",
+        workspace_id=workspace.id,
+        command="make setup",
+        log_path="/state/setup-1.log",
+        started_at="t2",
+    )
+
+    assert started.status == "running"
+    Store(db).finish_setup_run("setup-1", status="failed", finished_at="t3", exit_code=7)
+    latest = Store(db).latest_setup_run(workspace.id)
+    assert latest.status == "failed"
+    assert latest.exit_code == 7
+    assert latest.log_path == "/state/setup-1.log"

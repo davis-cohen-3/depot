@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import argparse
+import json
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TextIO
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from depot.daemon.env import resolve_env
+from depot.daemon.store import Store
+from depot.workspace.errors import WorkspaceError
+from depot.workspace.models import ValidationReport
+from depot.workspace.service import WorkspaceService
+
+
+class InitInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+
+
+class CheckpointInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_updated_at: str = Field(min_length=1)
+    progress: str = Field(min_length=1)
+    current_position: str | None = None
+    next_milestone: str | None = None
+    blockers: tuple[str, ...] | None = None
+    related: tuple[str, ...] = ()
+
+
+class RegisterInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="depot")
+    commands = parser.add_subparsers(dest="surface", required=True)
+    workspace = commands.add_parser("workspace")
+    workspace.add_argument("--root", type=Path, default=Path.cwd())
+    workspace.add_argument("--json", action="store_true")
+    workspace_commands = workspace.add_subparsers(dest="command", required=True)
+    initialize = workspace_commands.add_parser("init")
+    initialize.add_argument("--input", required=True)
+    register = workspace_commands.add_parser("register")
+    register.add_argument("--input", required=True)
+    workspace_commands.add_parser("orient")
+    workspace_commands.add_parser("validate")
+    checkpoint = workspace_commands.add_parser("checkpoint")
+    checkpoint.add_argument("--input", required=True)
+    history = workspace_commands.add_parser("history")
+    history_commands = history.add_subparsers(dest="history_command", required=True)
+    history_list = history_commands.add_parser("list")
+    history_list.add_argument(
+        "--type", dest="record_type", choices=("checkpoint", "decision", "handoff")
+    )
+    history_list.add_argument("--limit", type=int, default=20)
+    history_show = history_commands.add_parser("show")
+    history_show.add_argument("record_id")
+    return parser
+
+
+def _read_input(source: str, stdin: TextIO) -> object:
+    text = stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def _error_payload(error: WorkspaceError) -> dict[str, object]:
+    return {
+        "ok": False,
+        "error": {
+            "code": error.code,
+            "message": error.message,
+            "path": error.path,
+            "details": error.details,
+        },
+    }
+
+
+def run(
+    argv: Sequence[str],
+    *,
+    environ: Mapping[str, str],
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    args = _parser().parse_args(argv)
+    env = resolve_env(environ)
+    registry = None
+    if args.command == "register":
+        env.state_dir.mkdir(parents=True, exist_ok=True)
+        registry = Store(env.state_dir / "depot.db")
+    service = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: datetime.now(timezone.utc),
+        id_factory=lambda: str(uuid.uuid4()),
+        registry=registry,
+    )
+    try:
+        if args.command == "init":
+            payload = InitInput.model_validate(_read_input(args.input, stdin))
+            result = service.initialize(
+                root=args.root,
+                title=payload.title,
+                objective=payload.objective,
+            )
+        elif args.command == "register":
+            payload = RegisterInput.model_validate(_read_input(args.input, stdin))
+            result = service.register(
+                root=args.root,
+                project=payload.project,
+                name=payload.name,
+            )
+        elif args.command == "checkpoint":
+            payload = CheckpointInput.model_validate(_read_input(args.input, stdin))
+            chat_id = environ.get("DEPOT_CHAT_ID")
+            local_id = environ.get("DEPOT_USER_ID") or environ.get("USER") or "unknown"
+            author = f"chat:{chat_id}" if chat_id else f"human:{local_id}"
+            result = service.checkpoint(
+                root=args.root,
+                expected_updated_at=payload.expected_updated_at,
+                author=author,
+                progress=payload.progress,
+                current_position=payload.current_position,
+                next_milestone=payload.next_milestone,
+                blockers=payload.blockers,
+                related=payload.related,
+            )
+        elif args.command == "orient":
+            result = service.orient(root=args.root)
+        elif args.command == "history" and args.history_command == "list":
+            result = service.history_list(
+                root=args.root,
+                record_type=args.record_type,
+                limit=args.limit,
+            )
+        elif args.command == "history":
+            result = service.history_show(root=args.root, record_id=args.record_id)
+        else:
+            result = service.validate(root=args.root)
+    except WorkspaceError as error:
+        if args.json:
+            stderr.write(json.dumps(_error_payload(error)) + "\n")
+        else:
+            stderr.write(f"{error.code}: {error.message}\n")
+        return 1
+    except (OSError, json.JSONDecodeError, ValidationError) as error:
+        workspace_error = WorkspaceError("invalid_input", str(error))
+        if args.json:
+            stderr.write(json.dumps(_error_payload(workspace_error)) + "\n")
+        else:
+            stderr.write(f"{workspace_error.code}: {workspace_error.message}\n")
+        return 1
+    data = [asdict(item) for item in result] if isinstance(result, tuple) else asdict(result)
+    if isinstance(result, ValidationReport):
+        data["valid"] = result.valid
+    if args.json:
+        stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
+    elif isinstance(result, tuple):
+        stdout.write(
+            "".join(f"{item.created_at} {item.record_type} {item.record_id}\n" for item in result)
+        )
+    elif args.command == "history":
+        stdout.write(result.content)
+    elif args.command == "register":
+        stdout.write(f"{result.project}/{result.name} ({result.workspace_id})\n")
+    else:
+        stdout.write(f"{result.title} ({result.workspace_id})\n")
+    return 0

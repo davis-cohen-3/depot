@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Iterator
 
@@ -22,6 +23,34 @@ CREATE TABLE IF NOT EXISTS archived_workspaces (
   project TEXT NOT NULL, workspace TEXT NOT NULL, archived_at TEXT NOT NULL,
   UNIQUE(project, workspace)
 );
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  repo_path TEXT,
+  worktree_path TEXT,
+  parent_workspace_id TEXT,
+  parent_task_id TEXT,
+  registered_at TEXT NOT NULL,
+  initialized_at TEXT,
+  set_aside_at TEXT,
+  retired_at TEXT,
+  setup_override TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_workspace_pair
+  ON workspaces(project, name) WHERE retired_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS live_workspace_path
+  ON workspaces(worktree_path) WHERE retired_at IS NULL AND worktree_path IS NOT NULL;
+CREATE TABLE IF NOT EXISTS setup_runs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  command TEXT NOT NULL,
+  status TEXT NOT NULL,
+  log_path TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  exit_code INTEGER
+);
 """
 
 
@@ -34,6 +63,35 @@ class Chat:
     tmux_session: str
     created_at: str
     closed_at: str | None
+    workspace_id: str | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class Workspace:
+    id: str
+    project: str
+    name: str
+    repo_path: str | None
+    worktree_path: str | None
+    parent_workspace_id: str | None
+    parent_task_id: str | None
+    registered_at: str
+    initialized_at: str | None
+    set_aside_at: str | None
+    retired_at: str | None
+    setup_override: str | None
+
+
+@dataclass(frozen=True)
+class SetupRun:
+    id: str
+    workspace_id: str
+    command: str
+    status: str
+    log_path: str
+    started_at: str | None
+    finished_at: str | None
+    exit_code: int | None
 
 
 class Store:
@@ -49,17 +107,57 @@ class Store:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(chats)")}
         if "trashed_at" not in columns:
             conn.execute("ALTER TABLE chats ADD COLUMN trashed_at TEXT")
+        if "workspace_id" not in columns:
+            conn.execute("ALTER TABLE chats ADD COLUMN workspace_id TEXT")
+        pairs = conn.execute(
+            "SELECT project, workspace, MIN(created_at) FROM chats"
+            " WHERE workspace_id IS NULL GROUP BY project, workspace"
+        ).fetchall()
+        for project, name, registered_at in pairs:
+            workspace_id = self._legacy_workspace_id(project, name)
+            conn.execute(
+                "INSERT OR IGNORE INTO workspaces"
+                " (id, project, name, registered_at) VALUES (?, ?, ?, ?)",
+                (workspace_id, project, name, registered_at),
+            )
+            conn.execute(
+                "UPDATE chats SET workspace_id = ?"
+                " WHERE project = ? AND workspace = ? AND workspace_id IS NULL",
+                (workspace_id, project, name),
+            )
+
+    @staticmethod
+    def _legacy_workspace_id(project: str, name: str) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"depot:{project}:{name}"))
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self.path)) as conn, conn:
+        with closing(sqlite3.connect(self.path, timeout=5)) as conn, conn:
+            conn.execute("PRAGMA busy_timeout = 5000")
             yield conn
 
     def add_chat(self, chat: Chat) -> None:
         with self._connect() as conn:
+            workspace_id = chat.workspace_id or self._legacy_workspace_id(
+                chat.project, chat.workspace
+            )
             conn.execute(
-                "INSERT INTO chats (id, project, workspace, profile, tmux_session, created_at, closed_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO workspaces"
+                " (id, project, name, registered_at) VALUES (?, ?, ?, ?)",
+                (workspace_id, chat.project, chat.workspace, chat.created_at),
+            )
+            registered = conn.execute(
+                "SELECT project, name FROM workspaces WHERE id = ?", (workspace_id,)
+            ).fetchone()
+            if registered != (chat.project, chat.workspace):
+                raise ValueError(
+                    f"workspace identity {workspace_id!r} does not belong to"
+                    f" {chat.project!r}/{chat.workspace!r}"
+                )
+            conn.execute(
+                "INSERT INTO chats"
+                " (id, project, workspace, profile, tmux_session, created_at, closed_at, workspace_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     chat.id,
                     chat.project,
@@ -68,6 +166,7 @@ class Store:
                     chat.tmux_session,
                     chat.created_at,
                     chat.closed_at,
+                    workspace_id,
                 ),
             )
 
@@ -87,6 +186,174 @@ class Store:
         with self._connect() as conn:
             row = conn.execute(f"SELECT {columns} FROM chats WHERE id = ?", (chat_id,)).fetchone()
         return Chat(*row) if row else None
+
+    def get_workspace(self, workspace_id: str) -> Workspace | None:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
+            ).fetchone()
+        return Workspace(*row) if row else None
+
+    def workspace_for_pair(self, project: str, name: str) -> Workspace | None:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {columns} FROM workspaces"
+                " WHERE project = ? AND name = ? AND retired_at IS NULL",
+                (project, name),
+            ).fetchone()
+        return Workspace(*row) if row else None
+
+    def ensure_legacy_workspace(
+        self,
+        *,
+        project: str,
+        name: str,
+        repo_path: str | None,
+        worktree_path: str | None,
+        registered_at: str,
+    ) -> Workspace:
+        existing = self.workspace_for_pair(project, name)
+        if existing is not None:
+            return existing
+        return self.ensure_workspace(
+            workspace_id=self._legacy_workspace_id(project, name),
+            project=project,
+            name=name,
+            repo_path=repo_path,
+            worktree_path=worktree_path,
+            registered_at=registered_at,
+            initialized_at=None,
+        )
+
+    def ensure_workspace(
+        self,
+        *,
+        workspace_id: str,
+        project: str,
+        name: str,
+        repo_path: str | None,
+        worktree_path: str | None,
+        registered_at: str,
+        initialized_at: str | None,
+    ) -> Workspace:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        with self._connect() as conn:
+            existing = conn.execute(
+                f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
+            ).fetchone()
+            if existing is not None:
+                workspace = Workspace(*existing)
+                if (workspace.project, workspace.name) != (project, name):
+                    raise ValueError(f"workspace identity {workspace_id!r} is already registered")
+                if (
+                    workspace.worktree_path is not None
+                    and worktree_path is not None
+                    and Path(workspace.worktree_path).resolve() != Path(worktree_path).resolve()
+                ):
+                    raise ValueError(
+                        f"workspace identity {workspace_id!r} is registered to a different worktree"
+                    )
+                if (
+                    workspace.repo_path is not None
+                    and repo_path is not None
+                    and Path(workspace.repo_path).resolve() != Path(repo_path).resolve()
+                ):
+                    raise ValueError(
+                        f"workspace identity {workspace_id!r} is registered to a different repository"
+                    )
+                conn.execute(
+                    "UPDATE workspaces SET"
+                    " repo_path = COALESCE(repo_path, ?),"
+                    " worktree_path = COALESCE(worktree_path, ?),"
+                    " initialized_at = COALESCE(initialized_at, ?)"
+                    " WHERE id = ?",
+                    (repo_path, worktree_path, initialized_at, workspace_id),
+                )
+                row = conn.execute(
+                    f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
+                ).fetchone()
+                return Workspace(*row)
+            conflict = conn.execute(
+                "SELECT id FROM workspaces WHERE project = ? AND name = ? AND retired_at IS NULL",
+                (project, name),
+            ).fetchone()
+            if conflict is not None:
+                raise ValueError(
+                    f"workspace {project!r}/{name!r} is already registered as {conflict[0]!r}"
+                )
+            conn.execute(
+                "INSERT INTO workspaces"
+                " (id, project, name, repo_path, worktree_path, registered_at, initialized_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    workspace_id,
+                    project,
+                    name,
+                    repo_path,
+                    worktree_path,
+                    registered_at,
+                    initialized_at,
+                ),
+            )
+            row = conn.execute(
+                f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
+            ).fetchone()
+        return Workspace(*row)
+
+    def start_setup_run(
+        self,
+        *,
+        run_id: str,
+        workspace_id: str,
+        command: str,
+        log_path: str,
+        started_at: str,
+    ) -> SetupRun:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO setup_runs"
+                " (id, workspace_id, command, status, log_path, started_at)"
+                " VALUES (?, ?, ?, 'running', ?, ?)",
+                (run_id, workspace_id, command, log_path, started_at),
+            )
+        return SetupRun(
+            id=run_id,
+            workspace_id=workspace_id,
+            command=command,
+            status="running",
+            log_path=log_path,
+            started_at=started_at,
+            finished_at=None,
+            exit_code=None,
+        )
+
+    def finish_setup_run(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        finished_at: str,
+        exit_code: int,
+    ) -> None:
+        if status not in {"succeeded", "failed"}:
+            raise ValueError(f"invalid setup status {status!r}")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE setup_runs SET status = ?, finished_at = ?, exit_code = ? WHERE id = ?",
+                (status, finished_at, exit_code, run_id),
+            )
+
+    def latest_setup_run(self, workspace_id: str) -> SetupRun | None:
+        columns = ", ".join(field.name for field in fields(SetupRun))
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {columns} FROM setup_runs"
+                " WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
+                (workspace_id,),
+            ).fetchone()
+        return SetupRun(*row) if row else None
 
     def set_pending_seed(self, chat_id: str, prompt: str) -> None:
         with self._connect() as conn:

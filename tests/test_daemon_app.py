@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import subprocess
+import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ from depot.daemon import tmux
 from depot.daemon.app import create_app
 from depot.daemon.env import DaemonEnv
 from depot.daemon.store import Chat, Store
+from depot.workspace.service import WorkspaceService
 
 
 def make_env(ts_host: str | None = None, state_dir: Path | None = None) -> DaemonEnv:
@@ -58,6 +61,7 @@ def write_registry(
     dev_cmd: str | None = None,
     single_instance: bool | None = None,
     extra_profiles: dict[str, dict] | None = None,
+    setup_cmd: str | None = None,
 ) -> Path:
     project: dict[str, object] = {
         "repo": str(tmp_path / "repo"),
@@ -69,6 +73,8 @@ def write_registry(
         project["dev_cmd"] = dev_cmd
     if single_instance is not None:
         project["single_instance"] = single_instance
+    if setup_cmd is not None:
+        project["setup_cmd"] = setup_cmd
     profiles: dict[str, dict] = {
         "claude": {"launch": "sleep 30", "seed_via": "arg"},
         "codex": {"launch": "sleep 30", "seed_via": "send_keys"},
@@ -262,6 +268,90 @@ def test_tree_surfaces_recorded_transition_state(tmp_path: Path) -> None:
     assert chat["state"] == "needs-input"
 
 
+def test_workspace_memory_projection_is_read_only_and_typed(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    times = iter(
+        [
+            datetime(2026, 7, 18, 21, 0, tzinfo=timezone.utc),
+            datetime(2026, 7, 18, 21, 1, tzinfo=timezone.utc),
+        ]
+    )
+    ids = iter(
+        [
+            "019f77bb-7f19-77a3-9252-2b057256faa7",
+            "019f77bb-7f19-77a3-9252-2b057256faa8",
+        ]
+    )
+    service = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: next(times),
+        id_factory=lambda: next(ids),
+    )
+    initialized = service.initialize(
+        root=worktree, title="Depot delivery", objective="Ship workspace memory."
+    )
+    checkpoint = service.checkpoint(
+        root=worktree,
+        expected_updated_at=initialized.updated_at,
+        author="human:davis",
+        progress="Projection is ready.",
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = client.get("/api/workspaces/testproj/main/memory")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["map"]["objective"] == "Ship workspace memory."
+    assert data["validation"] == {"valid": True, "issues": []}
+    assert data["history"][0]["record_id"] == checkpoint.record_id
+
+
+def test_tree_projects_workspace_identity_memory_and_setup_state(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    initialized = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: datetime(2026, 7, 18, 21, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Depot delivery", objective="Ship workspace memory.")
+    store = Store(tmp_path / "depot.db")
+    store.ensure_workspace(
+        workspace_id=initialized.workspace_id,
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree.resolve()),
+        registered_at=initialized.created_at,
+        initialized_at=initialized.created_at,
+    )
+    store.start_setup_run(
+        run_id="setup-1",
+        workspace_id=initialized.workspace_id,
+        command="make setup",
+        log_path="/state/setup-1.log",
+        started_at="t2",
+    )
+    store.finish_setup_run("setup-1", status="failed", finished_at="t3", exit_code=7)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    workspace = client.get("/api/tree").json()["projects"][0]["workspaces"][0]
+
+    assert workspace["workspace_id"] == initialized.workspace_id
+    assert workspace["memory_initialized"] is True
+    assert workspace["setup"]["status"] == "failed"
+    assert workspace["setup"]["exit_code"] == 7
+
+
 def test_tree_puts_orphan_chats_in_missing_workspace(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"
@@ -320,6 +410,15 @@ def post_json(client: TestClient, url: str, body: dict | None = None):
     return client.post(url, json=body, headers=origin)
 
 
+def create_workspace_body(branch: str, project: str = "testproj") -> dict[str, str]:
+    return {
+        "project": project,
+        "branch": branch,
+        "title": branch or "Invalid branch",
+        "objective": f"Work on {branch or 'the requested change'}.",
+    }
+
+
 def test_tree_includes_profile_names(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = launch_client(tmp_path, env)
@@ -373,6 +472,48 @@ def test_launch_creates_live_chat_visible_in_tree(tmp_path: Path) -> None:
         assert [c["id"] for c in workspace["chats"]] == [chat["id"]]
     finally:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+
+def test_launch_is_blocked_while_latest_setup_failed(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    initialized = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: datetime(2026, 7, 18, 21, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Depot", objective="Ship it.")
+    store = Store(tmp_path / "depot.db")
+    store.ensure_workspace(
+        workspace_id=initialized.workspace_id,
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree),
+        registered_at="t1",
+        initialized_at="t1",
+    )
+    store.start_setup_run(
+        run_id="setup-1",
+        workspace_id=initialized.workspace_id,
+        command="make setup",
+        log_path="/state/setup-1.log",
+        started_at="t2",
+    )
+    store.finish_setup_run("setup-1", status="failed", finished_at="t3", exit_code=7)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(
+        client,
+        "/api/chats",
+        {"project": "testproj", "workspace": "main", "profile": "claude"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "setup_not_ready"
 
 
 def test_close_kills_session_and_stamps_manifest(tmp_path: Path) -> None:
@@ -507,7 +648,14 @@ def test_webmanifest_served_with_manifest_content_type(tmp_path: Path) -> None:
 
 def ws_client(tmp_path: Path, env: DaemonEnv, *, archive_cmd: str | None = None) -> TestClient:
     """A client whose project.repo is a real git repo and worktree_root is empty."""
-    init_worktree(tmp_path, "repo")
+    repo = init_worktree(tmp_path, "repo")
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(repo), "push", "-q", "-u", "origin", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main"], check=True
+    )
     root = tmp_path / "workspaces"
     root.mkdir(exist_ok=True)
     registry = write_registry(tmp_path, root, archive_cmd=archive_cmd)
@@ -529,11 +677,24 @@ def test_create_workspace_adds_worktree_and_returns_201(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
 
-    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+    response = post_json(
+        client,
+        "/api/workspaces",
+        {
+            "project": "testproj",
+            "branch": "feat/thing",
+            "title": "Fresh workspace",
+            "objective": "Prove the complete creation path.",
+        },
+    )
 
     assert response.status_code == 201
     assert response.json()["name"] == "thing"
+    assert response.json()["workspace_id"]
     assert (tmp_path / "workspaces" / "thing").is_dir()
+    assert (tmp_path / "workspaces" / "thing" / ".workspace" / "workspace.md").is_file()
+    registered = Store(tmp_path / "depot.db").get_workspace(response.json()["workspace_id"])
+    assert registered.worktree_path == str((tmp_path / "workspaces" / "thing").resolve())
     assert "thing" in workspaces(client)
 
 
@@ -542,7 +703,7 @@ def test_create_workspace_rejects_dangerous_branch_with_400(tmp_path: Path, bran
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
 
-    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": branch})
+    response = post_json(client, "/api/workspaces", create_workspace_body(branch))
 
     assert response.status_code == 400
 
@@ -550,9 +711,9 @@ def test_create_workspace_rejects_dangerous_branch_with_400(tmp_path: Path, bran
 def test_create_workspace_on_existing_dir_is_409(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
-    post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+    post_json(client, "/api/workspaces", create_workspace_body("feat/thing"))
 
-    response = post_json(client, "/api/workspaces", {"project": "testproj", "branch": "fix/thing"})
+    response = post_json(client, "/api/workspaces", create_workspace_body("fix/thing"))
 
     assert response.status_code == 409
 
@@ -561,7 +722,7 @@ def test_create_workspace_unknown_project_is_404(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
 
-    response = post_json(client, "/api/workspaces", {"project": "nope", "branch": "x"})
+    response = post_json(client, "/api/workspaces", create_workspace_body("x", "nope"))
 
     assert response.status_code == 404
 
@@ -571,7 +732,7 @@ def test_create_workspace_clears_a_stale_archived_row(tmp_path: Path) -> None:
     client = ws_client(tmp_path, env)
     Store(tmp_path / "depot.db").archive_workspace("testproj", "thing", at="t")
 
-    post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/thing"})
+    post_json(client, "/api/workspaces", create_workspace_body("feat/thing"))
 
     assert workspaces(client)["thing"]["archived"] is False
 
@@ -615,7 +776,7 @@ def test_trash_removes_worktree_kills_session_and_tombstones(tmp_path: Path) -> 
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
     try:
-        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/gone"})
+        post_json(client, "/api/workspaces", create_workspace_body("feat/gone"))
         chat = post_json(
             client, "/api/chats", {"project": "testproj", "workspace": "gone", "profile": "claude"}
         ).json()
@@ -636,7 +797,7 @@ def test_trash_blocks_on_live_dev_session_with_409(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
     try:
-        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/live"})
+        post_json(client, "/api/workspaces", create_workspace_body("feat/live"))
         dev = tmux.dev_session_name("testproj", "live")
         subprocess.run(["tmux", "-L", env.socket, "new-session", "-d", "-s", dev], check=True)
 
@@ -652,7 +813,7 @@ def test_trash_aborts_when_archive_cmd_fails(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env, archive_cmd="exit 9")
     try:
-        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/keep"})
+        post_json(client, "/api/workspaces", create_workspace_body("feat/keep"))
         chat = post_json(
             client, "/api/chats", {"project": "testproj", "workspace": "keep", "profile": "claude"}
         ).json()
@@ -710,7 +871,7 @@ def test_trash_rechecks_dev_session_started_during_archive(
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
     try:
-        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/race"})
+        post_json(client, "/api/workspaces", create_workspace_body("feat/race"))
         dev = tmux.dev_session_name("testproj", "race")
 
         def fake_hook(project, worktree):  # a dev session appears during archive_cmd
@@ -733,7 +894,7 @@ def test_trash_aborts_and_keeps_chat_when_kill_fails(
     env = make_env(state_dir=tmp_path)
     client = ws_client(tmp_path, env)
     try:
-        post_json(client, "/api/workspaces", {"project": "testproj", "branch": "feat/stuck"})
+        post_json(client, "/api/workspaces", create_workspace_body("feat/stuck"))
         chat = post_json(
             client, "/api/chats", {"project": "testproj", "workspace": "stuck", "profile": "claude"}
         ).json()
@@ -801,6 +962,101 @@ def test_stream_setup_reports_failure_on_nonzero_exit(tmp_path: Path) -> None:
     frames = asyncio.run(go())
 
     assert any(f["type"] == "setup_failed" and f["code"] == 3 for f in frames)
+
+
+def test_stream_setup_persists_authoritative_state_and_log(tmp_path: Path) -> None:
+    import asyncio
+
+    from depot.config import Project
+    from depot.daemon import app as app_module
+    from depot.daemon.events import EventBus
+
+    workspace_path = tmp_path / "workspaces" / "ws1"
+    workspace_path.mkdir(parents=True)
+    project = Project(
+        name="p",
+        repo=tmp_path / "repo",
+        worktree_root=tmp_path / "workspaces",
+        setup_cmd="printf 'line-a\nline-b\n'",
+    )
+    store = Store(tmp_path / "depot.db")
+    workspace = store.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa7",
+        project="p",
+        name="ws1",
+        repo_path=str(project.repo),
+        worktree_path=str(workspace_path),
+        registered_at="t1",
+        initialized_at="t1",
+    )
+
+    asyncio.run(
+        app_module._stream_setup(
+            EventBus(),
+            project,
+            "ws1",
+            store=store,
+            workspace_id=workspace.id,
+            state_dir=tmp_path,
+        )
+    )
+
+    setup = Store(tmp_path / "depot.db").latest_setup_run(workspace.id)
+    assert setup.status == "succeeded"
+    assert setup.exit_code == 0
+    assert Path(setup.log_path).read_text() == "line-a\nline-b\n"
+
+
+def test_failed_workspace_setup_can_be_retried(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(
+        tmp_path,
+        root,
+        setup_cmd="printf 'setup retried\\n'",
+    )
+    initialized = WorkspaceService(
+        state_dir=tmp_path,
+        clock=lambda: datetime(2026, 7, 18, 21, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Main", objective="Retry setup.")
+    manifest = Store(tmp_path / "depot.db")
+    workspace = manifest.ensure_workspace(
+        workspace_id=initialized.workspace_id,
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree),
+        registered_at=initialized.created_at,
+        initialized_at=initialized.created_at,
+    )
+    manifest.start_setup_run(
+        run_id="failed-run",
+        workspace_id=workspace.id,
+        command="false",
+        log_path=str(tmp_path / "failed.log"),
+        started_at="t1",
+    )
+    manifest.finish_setup_run("failed-run", status="failed", finished_at="t2", exit_code=1)
+
+    with TestClient(
+        create_app(env, projects_path=registry),
+        base_url=f"http://localhost:{env.port}",
+    ) as client:
+        response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            latest = Store(tmp_path / "depot.db").latest_setup_run(workspace.id)
+            if latest is not None and latest.status == "succeeded":
+                break
+            time.sleep(0.01)
+
+    assert response.status_code == 202
+    assert latest.id != "failed-run"
+    assert latest.command == "printf 'setup retried\\n'"
+    assert latest.status == "succeeded"
+    assert Path(latest.log_path).read_text() == "setup retried\n"
 
 
 def test_create_pr_endpoint_maps_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

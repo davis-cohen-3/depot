@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import shlex
+import shutil
 import uuid
 from pathlib import Path
 
 from depot.config import Profile
 from depot.daemon import tmux
 from depot.daemon.store import Chat, Store
+
+
+_ORIENTATION_SEED = (
+    "First use the depot workspace CLI: run ${DEPOT_CLI:-depot} workspace --root $PWD "
+    "--json orient and use its bounded result to orient to this Depot workspace. Then "
+    "follow the developer's request exactly as written:"
+)
 
 
 def render_command(profile: Profile, prompt: str) -> str:
@@ -34,6 +42,10 @@ def sanitize_seed(prompt: str) -> str:
     return " ".join("".join(out).split())
 
 
+def orientation_seed(prompt: str) -> str:
+    return f"{_ORIENTATION_SEED} {prompt}".rstrip()
+
+
 def launch_chat(
     store: Store,
     socket: str,
@@ -42,17 +54,31 @@ def launch_chat(
     workspace: str,
     workspace_path: str,
     root_path: str,
+    depot_env: str,
     profile: Profile,
     prompt: str,
     now: str,
 ) -> tuple[Chat | None, str]:
     if "\x00" in prompt:
         return None, "prompt contains a null byte"
-    command = render_command(profile, prompt)
+    workspace_initialized = (Path(workspace_path) / ".workspace" / "workspace.md").is_file()
+    effective_prompt = (
+        orientation_seed(prompt)
+        if workspace_initialized and profile.orient_via == "seed"
+        else prompt
+    )
+    command = render_command(profile, effective_prompt)
     if not command:
         return None, f"profile {profile.name!r} renders an empty launch command"
     if not Path(workspace_path).is_dir():
         return None, f"workspace path {workspace_path!r} is not a directory"
+    workspace_record = store.ensure_legacy_workspace(
+        project=project,
+        name=workspace,
+        repo_path=root_path,
+        worktree_path=workspace_path,
+        registered_at=now,
+    )
     chat_id = str(uuid.uuid4())
     session = f"chat-{chat_id.replace('-', '')[:8]}"
     ok, error = tmux.new_chat_session(
@@ -60,11 +86,19 @@ def launch_chat(
         session,
         cwd=workspace_path,
         command=command,
-        env_vars={"DEPOT_ROOT_PATH": root_path, "DEPOT_WORKSPACE_NAME": workspace},
+        env_vars={
+            "DEPOT_ROOT_PATH": root_path,
+            "DEPOT_WORKSPACE_NAME": workspace,
+            "DEPOT_CHAT_ID": chat_id,
+            "DEPOT_WORKSPACE_ID": workspace_record.id,
+            "DEPOT_ENV": depot_env,
+            "DEPOT_CLI": shutil.which("depot") or "depot",
+        },
     )
     if not ok:
         return None, error or "tmux new-session failed"
     tmux.set_session_option(socket, session, "@depot_chat_id", chat_id)
+    tmux.set_session_option(socket, session, "@depot_workspace_id", workspace_record.id)
     tmux.set_session_option(socket, session, "remain-on-exit", "on")
     chat = Chat(
         id=chat_id,
@@ -74,10 +108,11 @@ def launch_chat(
         tmux_session=session,
         created_at=now,
         closed_at=None,
+        workspace_id=workspace_record.id,
     )
     store.add_chat(chat)
     if profile.seed_via == "send_keys":
-        seed = sanitize_seed(prompt)
+        seed = sanitize_seed(effective_prompt)
         if seed:
             store.set_pending_seed(chat_id, seed)
     return chat, ""

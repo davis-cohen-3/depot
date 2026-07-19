@@ -12,6 +12,22 @@ command -v git >/dev/null 2>&1 || exit 0   # fail OPEN: no git, no orientation, 
 root="$(git rev-parse --show-toplevel 2>/dev/null || echo '')"
 [ -z "$root" ] && exit 0
 
+# Depot workspace memory is the new semantic orientation authority. When it exists, invoke the
+# provider-neutral CLI and stop here so legacy active-spec/branch inference cannot also orient the
+# same session. This adapter must never prevent Claude from starting if Depot is unavailable.
+if [ -f "$root/.workspace/workspace.md" ]; then
+  depot_cli="${DEPOT_CLI:-depot}"
+  if command -v "$depot_cli" >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    payload="$("$depot_cli" workspace --root "$root" --json orient 2>/dev/null || true)"
+    if [ -n "$payload" ] && [ "$(printf '%s' "$payload" | jq -r '.ok // false' 2>/dev/null || true)" = "true" ]; then
+      orientation="$(printf '%s' "$payload" | jq -c '.data')"
+      context="Depot workspace orientation from the provider-neutral depot workspace CLI: $orientation"
+      jq -cn --arg ctx "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$ctx}}'
+    fi
+  fi
+  exit 0
+fi
+
 spec="" ; note=""
 
 # (1) Explicit per-worktree binding — the exact spec, set when work on it began.

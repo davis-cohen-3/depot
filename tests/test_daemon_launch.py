@@ -91,6 +91,7 @@ def do_launch(
         workspace="main",
         workspace_path=str(workspace_path or tmp_path),
         root_path="/repo",
+        depot_env="dev",
         profile=profile,
         prompt=prompt,
         now=NOW,
@@ -107,11 +108,16 @@ def test_launch_creates_tagged_session_with_manifest_row(socket: str, tmp_path: 
     assert chat.tmux_session == f"chat-{chat.id.replace('-', '')[:8]}"
     assert chat.project == "testproj"
     assert chat.workspace == "main"
+    assert chat.workspace_id
     assert chat.profile == "claude"
     assert chat.created_at == NOW
     assert chat.closed_at is None
     assert tmux.has_session(socket, chat.tmux_session) is True
     assert tmux.get_session_option(socket, chat.tmux_session, "@depot_chat_id") == chat.id
+    assert (
+        tmux.get_session_option(socket, chat.tmux_session, "@depot_workspace_id")
+        == chat.workspace_id
+    )
     remain = subprocess.run(
         ["tmux", "-L", socket, "show-options", "-t", chat.tmux_session, "-v", "remain-on-exit"],
         capture_output=True,
@@ -126,6 +132,9 @@ def test_launch_creates_tagged_session_with_manifest_row(socket: str, tmp_path: 
     ).stdout
     assert "DEPOT_ROOT_PATH=/repo" in shown
     assert "DEPOT_WORKSPACE_NAME=main" in shown
+    assert f"DEPOT_CHAT_ID={chat.id}" in shown
+    assert f"DEPOT_WORKSPACE_ID={chat.workspace_id}" in shown
+    assert "DEPOT_ENV=dev" in shown
     assert store.open_chats() == [chat]
 
 
@@ -154,6 +163,26 @@ def test_launch_send_keys_mode_stores_pending_seed(socket: str, tmp_path: Path) 
     assert error == "" and chat is not None
     assert store.pending_seed(chat.id) == "do the thing"
     assert tmux.has_session(socket, chat.tmux_session) is True
+
+
+def test_seed_orientation_preserves_the_explicit_prompt(socket: str, tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    (tmp_path / ".workspace").mkdir()
+    (tmp_path / ".workspace" / "workspace.md").write_text("initialized")
+    profile = Profile(
+        name="codex",
+        launch="sleep 30",
+        seed_via="send_keys",
+        provider="codex",
+        orient_via="seed",
+    )
+
+    chat, error = do_launch(store, socket, tmp_path, profile, prompt="Review the design.")
+
+    assert error == "" and chat is not None
+    seed = store.pending_seed(chat.id)
+    assert "depot workspace" in seed
+    assert seed.endswith("Review the design.")
 
 
 def test_send_keys_seed_is_stripped_of_control_bytes(socket: str, tmp_path: Path) -> None:
