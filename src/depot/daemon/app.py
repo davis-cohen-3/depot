@@ -30,9 +30,10 @@ from depot.daemon.launch import launch_chat
 from depot.daemon.middleware import OriginHostGuard
 from depot.daemon.monitor import Monitor
 from depot.daemon.reconcile import prune_archived_workspaces, reconcile
-from depot.daemon.store import Chat, Store
+from depot.daemon.store import Chat, Store, Workspace
 from depot.ports import allocate_port
 from depot.workspace.errors import WorkspaceError
+from depot.workspace.identity import WorkspaceIdentityResolver
 from depot.workspace.models import HistoryEntry, Orientation, ValidationIssue, WorkspaceMap
 from depot.workspace.service import WorkspaceService
 
@@ -135,6 +136,35 @@ def create_app(
         if wt is None:
             raise HTTPException(404, f"unknown workspace {workspace!r}")
         return wt
+
+    def require_workspace_identity(
+        project: Project,
+        worktree: worktrees.Worktree,
+        *,
+        now: str | None = None,
+    ) -> tuple[Store, Workspace, str]:
+        manifest = store()
+        registered_at = now or datetime.now(timezone.utc).isoformat()
+        identity = WorkspaceIdentityResolver(manifest).ensure(
+            root=worktree.path,
+            project=project.name,
+            name=worktree.name,
+            registered_at=registered_at,
+        )
+        if not identity.ready:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "workspace_identity_not_ready",
+                    "status": identity.status,
+                    "memory_id": identity.memory_id,
+                    "registry_id": identity.registry_id,
+                    "message": identity.error,
+                },
+            )
+        registration = manifest.workspace_for_pair(project.name, worktree.name)
+        assert registration is not None
+        return manifest, registration, registered_at
 
     def kill_workspace_sessions(chats: list[Chat]) -> None:
         # Guarded kill: only a session provably this chat's (tag match) is destroyed — mirror close.
@@ -306,9 +336,9 @@ def create_app(
             wt = next((w for w in worktrees.discover(project) if w.name == body.workspace), None)
             if wt is None:
                 raise HTTPException(404, f"unknown workspace {body.workspace!r}")
-            manifest = store()
-            registration = manifest.workspace_for_pair(project.name, wt.name)
-            setup = manifest.latest_setup_run(registration.id) if registration is not None else None
+            now = datetime.now(timezone.utc).isoformat()
+            manifest, registration, _ = require_workspace_identity(project, wt, now=now)
+            setup = manifest.latest_setup_run(registration.id)
             if setup is not None and setup.status != "succeeded":
                 raise HTTPException(
                     409,
@@ -328,7 +358,8 @@ def create_app(
                 depot_env=env.name,
                 profile=profile,
                 prompt=body.prompt.strip(),
-                now=datetime.now(timezone.utc).isoformat(),
+                now=now,
+                workspace_id=registration.id,
             )
             if chat is None:
                 raise HTTPException(502, f"launch failed: {error}")
@@ -454,7 +485,7 @@ def create_app(
     async def retry_workspace_setup(project_name: str, workspace_name: str) -> dict[str, object]:
         def reserve() -> tuple[Project, str]:
             project = project_or_404(project_name)
-            worktree_or_404(project, workspace_name)
+            wt = worktree_or_404(project, workspace_name)
             if not project.setup_cmd:
                 raise HTTPException(
                     409,
@@ -463,16 +494,8 @@ def create_app(
                         "message": "this project has no setup command",
                     },
                 )
-            manifest = store()
-            registration = manifest.workspace_for_pair(project_name, workspace_name)
-            if registration is None:
-                raise HTTPException(
-                    409,
-                    detail={
-                        "code": "workspace_not_registered",
-                        "message": "initialize and register the workspace before setup",
-                    },
-                )
+            now = datetime.now(timezone.utc).isoformat()
+            manifest, registration, _ = require_workspace_identity(project, wt, now=now)
             latest = manifest.latest_setup_run(registration.id)
             if latest is not None and latest.status == "running":
                 raise HTTPException(
@@ -489,7 +512,7 @@ def create_app(
                 workspace_id=registration.id,
                 command=project.setup_cmd,
                 log_path=str(log_path),
-                started_at=datetime.now(timezone.utc).isoformat(),
+                started_at=now,
             )
             return project, run_id
 
@@ -515,8 +538,14 @@ def create_app(
     @app.post("/api/workspaces/{project}/{workspace}/archive")
     async def archive_workspace(project: str, workspace: str) -> dict[str, bool]:
         def blocking() -> None:
-            project_or_404(project)
-            store().archive_workspace(project, workspace, at=datetime.now(timezone.utc).isoformat())
+            proj = project_or_404(project)
+            wt = next((item for item in worktrees.discover(proj) if item.name == workspace), None)
+            manifest = store()
+            if wt is not None:
+                manifest, _, _ = require_workspace_identity(proj, wt)
+            manifest.archive_workspace(
+                project, workspace, at=datetime.now(timezone.utc).isoformat()
+            )
 
         async with workspace_lock(project, workspace):
             await asyncio.to_thread(blocking)
@@ -526,8 +555,12 @@ def create_app(
     @app.post("/api/workspaces/{project}/{workspace}/unarchive")
     async def unarchive_workspace(project: str, workspace: str) -> dict[str, bool]:
         def blocking() -> None:
-            project_or_404(project)
-            store().unarchive_workspace(project, workspace)
+            proj = project_or_404(project)
+            wt = next((item for item in worktrees.discover(proj) if item.name == workspace), None)
+            manifest = store()
+            if wt is not None:
+                manifest, _, _ = require_workspace_identity(proj, wt)
+            manifest.unarchive_workspace(project, workspace)
 
         async with workspace_lock(project, workspace):
             await asyncio.to_thread(blocking)
@@ -549,6 +582,7 @@ def create_app(
                 kill_workspace_sessions(chats)
                 manifest.trash_workspace_chats(project, workspace, at=now)
                 return
+            manifest, _, _ = require_workspace_identity(proj, wt, now=now)
             dev = tmux.dev_session_name(proj.name, wt.name)
             if tmux.dev_session_live(env.socket, proj.name, wt.name):
                 raise HTTPException(409, f"dev server {dev!r} is running — stop it before trashing")
@@ -579,6 +613,7 @@ def create_app(
         def blocking() -> str:
             proj = project_or_404(project)
             wt = worktree_or_404(proj, workspace)
+            require_workspace_identity(proj, wt)
             ok, message = pr_status.create_pr(wt.path, body.title, body.body)
             if not ok:
                 raise HTTPException(502, message)
@@ -635,6 +670,7 @@ def create_app(
             wt = worktree_or_404(proj, workspace)
             if not proj.dev_cmd:
                 raise HTTPException(400, f"{proj.name!r} has no dev_cmd configured")
+            require_workspace_identity(proj, wt)
             # The reserved name occupied (running OR a crashed remain-on-exit pane) blocks a
             # duplicate start — stop clears it first.
             if tmux.dev_session_live(env.socket, proj.name, wt.name):

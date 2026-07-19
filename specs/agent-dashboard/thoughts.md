@@ -77,6 +77,18 @@
   capability manifests as the seam for external plugins later. A local inference server alone is
   not a Depot agent: an explicit native coding-agent CLI remains the tmux process, and opening Depot
   never starts either an agent CLI or model server.
+- DECISION (workspace identity reconciliation, Davis, 2026-07-19) — use **safe automatic
+  registration with explicit destructive repair**. Identity is minted once: when valid
+  `.workspace/workspace.md` exists, its durable ID is authoritative; a registry-only legacy
+  workspace reuses its operational ID when memory is initialized; new creation writes one ID to
+  both layers. A valid unregistered map may be registered automatically at a workspace boundary,
+  but any map/registry mismatch or duplicate live filesystem ID fails closed and blocks chat
+  launch, setup, checkpoint, and mutation. `depot doctor` reports the conflict and a previewable
+  `depot workspace repair` command owns any retirement/reset. For the current pre-dogfood state,
+  stale operational records may be discarded once and rebuilt from valid workspace maps. Full
+  startup reconciliation lost because daemon startup should not hide filesystem mutation or let
+  one malformed worktree stop the whole service; fully explicit reconciliation lost because it
+  preserves avoidable first-run burden and permits routine state drift.
 
 ## Grilling thread (2026-07-11)
 

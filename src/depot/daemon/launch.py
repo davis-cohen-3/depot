@@ -60,6 +60,7 @@ def launch_chat(
     profile: Profile,
     prompt: str,
     now: str,
+    workspace_id: str,
     provider_registry: ProviderRegistry | None = None,
 ) -> tuple[Chat | None, str]:
     if "\x00" in prompt:
@@ -86,6 +87,8 @@ def launch_chat(
         worktree_path=workspace_path,
         registered_at=now,
     )
+    if workspace_record.id != workspace_id:
+        return None, "resolved workspace identity does not match the operational registry"
     chat_id = str(uuid.uuid4())
     session = f"chat-{chat_id.replace('-', '')[:8]}"
     ok, error = tmux.new_chat_session(

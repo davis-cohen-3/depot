@@ -59,6 +59,37 @@ def test_initialize_refuses_to_overwrite_existing_memory(tmp_path: Path) -> None
     assert map_path.read_bytes() == original
 
 
+def test_initialize_reuses_registry_only_workspace_identity(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    git("init", cwd=root)
+    registry = Store(tmp_path / "depot.db")
+    registered = registry.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa7",
+        project="depot",
+        name="delivery",
+        repo_path=str(root),
+        worktree_path=str(root),
+        registered_at="2026-07-19T12:00:00.000000Z",
+        initialized_at=None,
+    )
+    service = WorkspaceService(
+        state_dir=tmp_path / "state",
+        clock=lambda: datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa8",
+        registry=registry,
+    )
+
+    initialized = service.initialize(
+        root=root,
+        title="Depot",
+        objective="Reuse the operational identity.",
+    )
+
+    assert initialized.workspace_id == registered.id
+    assert registry.get_workspace(registered.id).initialized_at == initialized.created_at
+
+
 def test_orient_reads_the_concise_projection_from_a_nested_directory(tmp_path: Path) -> None:
     root = tmp_path / "project"
     nested = root / "src" / "feature"

@@ -494,6 +494,73 @@ def test_launch_creates_live_chat_visible_in_tree(tmp_path: Path) -> None:
         subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
 
+def test_launch_safely_registers_workspace_memory_before_starting_chat(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = launch_client(tmp_path, env)
+    worktree = tmp_path / "workspaces" / "main"
+    initialized = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Depot", objective="Keep one workspace identity.")
+    try:
+        response = post_json(
+            client,
+            "/api/chats",
+            {"project": "testproj", "workspace": "main", "profile": "claude", "prompt": ""},
+        )
+
+        assert response.status_code == 201
+        chat = response.json()
+        assert chat["workspace_id"] == initialized.workspace_id
+        registered = Store(tmp_path / "depot.db").workspace_for_pair("testproj", "main")
+        assert registered.id == initialized.workspace_id
+        assert (
+            tmux.get_session_option(env.socket, chat["tmux_session"], "@depot_workspace_id")
+            == initialized.workspace_id
+        )
+    finally:
+        subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
+
+
+def test_launch_blocks_mismatched_workspace_identity_before_tmux(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    client = launch_client(tmp_path, env)
+    worktree = tmp_path / "workspaces" / "main"
+    initialized = WorkspaceService(
+        state_dir=env.state_dir,
+        clock=lambda: datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Depot", objective="Keep one workspace identity.")
+    store = Store(tmp_path / "depot.db")
+    registered = store.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree),
+        registered_at=initialized.created_at,
+        initialized_at=None,
+    )
+
+    response = post_json(
+        client,
+        "/api/chats",
+        {"project": "testproj", "workspace": "main", "profile": "claude", "prompt": ""},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "workspace_identity_not_ready",
+        "status": "conflict",
+        "memory_id": initialized.workspace_id,
+        "registry_id": registered.id,
+        "message": None,
+    }
+    assert store.open_chats() == []
+    assert tmux.server_alive(env.socket) is False
+
+
 def test_launch_is_blocked_while_latest_setup_failed(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"
@@ -774,6 +841,52 @@ def test_archive_marks_workspace_and_unarchive_restores(tmp_path: Path) -> None:
     assert post_json(client, "/api/workspaces/testproj/main/unarchive").status_code == 200
     assert post_json(client, "/api/workspaces/testproj/main/unarchive").status_code == 200
     assert workspaces(client)["main"]["archived"] is False
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/workspaces/testproj/main/archive", None),
+        ("/api/workspaces/testproj/main/unarchive", None),
+        ("/api/workspaces/testproj/main/trash", None),
+        ("/api/workspaces/testproj/main/pr", {"title": "Must not open"}),
+        ("/api/dev-servers/testproj/main/start", None),
+    ],
+)
+def test_workspace_mutation_rejects_conflicting_identity(
+    tmp_path: Path,
+    path: str,
+    body: dict[str, str] | None,
+) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root, dev_cmd="sleep 30")
+    initialized = WorkspaceService(
+        state_dir=tmp_path / "memory-state",
+        clock=lambda: datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Main", objective="Protect archive identity.")
+    manifest = Store(tmp_path / "depot.db")
+    stale = manifest.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree),
+        registered_at=initialized.created_at,
+        initialized_at=None,
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(client, path, body)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "workspace_identity_not_ready"
+    assert (stale.project, stale.name) not in manifest.archived_workspaces()
+    assert worktree.exists()
 
 
 def test_archived_orphan_renders_as_a_stub_row(tmp_path: Path) -> None:
@@ -1077,6 +1190,38 @@ def test_failed_workspace_setup_can_be_retried(tmp_path: Path) -> None:
     assert latest.command == "printf 'setup retried\\n'"
     assert latest.status == "succeeded"
     assert Path(latest.log_path).read_text() == "setup retried\n"
+
+
+def test_workspace_setup_retry_rejects_conflicting_identity(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root, setup_cmd="printf 'must not run\n'")
+    initialized = WorkspaceService(
+        state_dir=tmp_path / "memory-state",
+        clock=lambda: datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+    ).initialize(root=worktree, title="Main", objective="Protect setup identity.")
+    manifest = Store(tmp_path / "depot.db")
+    stale = manifest.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+        project="testproj",
+        name="main",
+        repo_path=str(tmp_path / "repo"),
+        worktree_path=str(worktree),
+        registered_at=initialized.created_at,
+        initialized_at=None,
+    )
+
+    with TestClient(
+        create_app(env, projects_path=registry),
+        base_url=f"http://localhost:{env.port}",
+    ) as client:
+        response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "workspace_identity_not_ready"
+    assert manifest.latest_setup_run(stale.id) is None
 
 
 def test_create_pr_endpoint_maps_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

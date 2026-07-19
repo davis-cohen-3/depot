@@ -42,6 +42,8 @@ class RegisteredWorkspace(Protocol):
 
 
 class WorkspaceRegistry(Protocol):
+    def workspace_for_path(self, worktree_path: str) -> RegisteredWorkspace | None: ...
+
     def ensure_workspace(
         self,
         *,
@@ -72,9 +74,10 @@ class WorkspaceService:
     def initialize(self, *, root: Path, title: str, objective: str) -> WorkspaceMap:
         worktree = git_worktree_root(root)
         now = self.clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        registered = self.registry.workspace_for_path(str(worktree)) if self.registry else None
         workspace = WorkspaceMap(
             schema=1,
-            workspace_id=self.id_factory(),
+            workspace_id=registered.id if registered is not None else self.id_factory(),
             state="active",
             created_at=now,
             updated_at=now,
@@ -98,6 +101,16 @@ class WorkspaceService:
         with (memory / "workspace.md").open("x", encoding="utf-8") as stream:
             stream.write(render_workspace(workspace))
         ensure_memory_ignored(worktree)
+        if registered is not None:
+            self.registry.ensure_workspace(
+                workspace_id=registered.id,
+                project=registered.project,
+                name=registered.name,
+                repo_path=registered.repo_path,
+                worktree_path=str(worktree),
+                registered_at=registered.registered_at,
+                initialized_at=now,
+            )
         return workspace
 
     def orient(self, *, root: Path) -> Orientation:

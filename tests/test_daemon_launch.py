@@ -85,10 +85,19 @@ def do_launch(
     prompt: str = "",
     workspace_path: Path | None = None,
     provider_registry: ProviderRegistry | None = None,
+    workspace_id: str | None = None,
 ):
     provider_args = (
         {"provider_registry": provider_registry} if provider_registry is not None else {}
     )
+    if workspace_id is None:
+        workspace_id = store.ensure_legacy_workspace(
+            project="testproj",
+            name="main",
+            repo_path="/repo",
+            worktree_path=str(workspace_path or tmp_path),
+            registered_at=NOW,
+        ).id
     return launch_chat(
         store,
         socket,
@@ -100,6 +109,7 @@ def do_launch(
         profile=profile,
         prompt=prompt,
         now=NOW,
+        workspace_id=workspace_id,
         **provider_args,
     )
 
@@ -142,6 +152,33 @@ def test_launch_creates_tagged_session_with_manifest_row(socket: str, tmp_path: 
     assert f"DEPOT_WORKSPACE_ID={chat.workspace_id}" in shown
     assert "DEPOT_ENV=dev" in shown
     assert store.open_chats() == [chat]
+
+
+def test_launch_rejects_a_resolved_identity_that_does_not_match_registry(
+    socket: str, tmp_path: Path
+) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa7",
+        project="testproj",
+        name="main",
+        repo_path="/repo",
+        worktree_path=str(tmp_path),
+        registered_at=NOW,
+        initialized_at=None,
+    )
+
+    chat, error = do_launch(
+        store,
+        socket,
+        tmp_path,
+        arg_profile("sleep 30"),
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+    )
+
+    assert chat is None
+    assert "does not match" in error
+    assert store.open_chats() == []
 
 
 def test_launch_arg_mode_delivers_prompt_to_command(socket: str, tmp_path: Path) -> None:

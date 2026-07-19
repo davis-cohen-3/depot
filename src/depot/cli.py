@@ -21,6 +21,7 @@ from depot.doctor import inspect_installation
 from depot.install import install_launch_agent
 from depot.providers import default_provider_registry
 from depot.workspace.errors import WorkspaceError
+from depot.workspace.identity import WorkspaceIdentityResolver
 from depot.workspace.models import ValidationReport
 from depot.workspace.service import WorkspaceService
 
@@ -69,6 +70,9 @@ def _parser() -> argparse.ArgumentParser:
     initialize.add_argument("--input", required=True)
     register = workspace_commands.add_parser("register")
     register.add_argument("--input", required=True)
+    repair = workspace_commands.add_parser("repair")
+    repair.add_argument("--input", required=True)
+    repair.add_argument("--apply", action="store_true")
     workspace_commands.add_parser("orient")
     workspace_commands.add_parser("validate")
     checkpoint = workspace_commands.add_parser("checkpoint")
@@ -113,7 +117,13 @@ def run(
 ) -> int:
     args = _parser().parse_args(argv)
     if args.surface == "doctor":
-        report = inspect_installation(args.config, default_provider_registry())
+        doctor_env = resolve_env(environ)
+        report = inspect_installation(
+            args.config,
+            default_provider_registry(),
+            state_dir=doctor_env.state_dir,
+            port=doctor_env.port,
+        )
         data = asdict(report)
         if args.json:
             stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
@@ -136,6 +146,11 @@ def run(
             daemon_status = "ready" if report.daemon.reachable else "unavailable"
             daemon_detail = report.daemon.error or report.daemon.url
             stdout.write(f"Daemon: {daemon_status} ({daemon_detail})\n")
+            for workspace in report.workspaces:
+                stdout.write(
+                    f"Workspace {workspace.project}/{workspace.name}: {workspace.status} "
+                    f"({workspace.error or workspace.path})\n"
+                )
         return 0
     if args.surface == "install":
         if not args.config.is_file():
@@ -172,7 +187,8 @@ def run(
         return 0
     env = resolve_env(environ)
     registry = None
-    if args.command == "register":
+    chat_id = environ.get("DEPOT_CHAT_ID")
+    if args.command in {"init", "register", "repair"} or (args.command == "checkpoint" and chat_id):
         env.state_dir.mkdir(parents=True, exist_ok=True)
         registry = Store(env.state_dir / "depot.db")
     service = WorkspaceService(
@@ -196,9 +212,37 @@ def run(
                 project=payload.project,
                 name=payload.name,
             )
+        elif args.command == "repair":
+            payload = RegisterInput.model_validate(_read_input(args.input, stdin))
+            assert registry is not None
+            result = WorkspaceIdentityResolver(registry).repair(
+                root=args.root,
+                project=payload.project,
+                name=payload.name,
+                applied_at=datetime.now(timezone.utc).isoformat(),
+                apply=args.apply,
+            )
+            if args.apply and not result.applied:
+                raise WorkspaceError(
+                    "workspace_repair_blocked",
+                    "workspace identity repair is not safe to apply",
+                    details={"blockers": list(result.blockers)},
+                )
         elif args.command == "checkpoint":
             payload = CheckpointInput.model_validate(_read_input(args.input, stdin))
-            chat_id = environ.get("DEPOT_CHAT_ID")
+            if chat_id:
+                actor_workspace_id = environ.get("DEPOT_WORKSPACE_ID")
+                if not actor_workspace_id:
+                    raise WorkspaceError(
+                        "workspace_identity_missing",
+                        "the calling Depot chat has no workspace identity",
+                    )
+                assert registry is not None
+                WorkspaceIdentityResolver(registry).require_actor(
+                    root=args.root,
+                    workspace_id=actor_workspace_id,
+                    chat_id=chat_id,
+                )
             local_id = environ.get("DEPOT_USER_ID") or environ.get("USER") or "unknown"
             author = f"chat:{chat_id}" if chat_id else f"human:{local_id}"
             result = service.checkpoint(
@@ -249,6 +293,9 @@ def run(
         stdout.write(result.content)
     elif args.command == "register":
         stdout.write(f"{result.project}/{result.name} ({result.workspace_id})\n")
+    elif args.command == "repair":
+        status = "applied" if result.applied else "preview"
+        stdout.write(f"{status}: {result.action}\n")
     else:
         stdout.write(f"{result.title} ({result.workspace_id})\n")
     return 0

@@ -4,13 +4,17 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from depot.config import Profile, load_profiles
+from depot import worktrees
+from depot.config import Profile, Project, load_profiles, load_projects
+from depot.daemon.store import Store
 from depot.providers import ProviderRegistry
+from depot.workspace.identity import WorkspaceIdentityResolver
 
 
 @dataclass(frozen=True)
@@ -45,12 +49,25 @@ class DaemonDiagnostic:
 
 
 @dataclass(frozen=True)
+class WorkspaceIdentityDiagnostic:
+    project: str
+    name: str
+    path: str
+    status: str
+    memory_id: str | None
+    registry_id: str | None
+    ready: bool
+    error: str | None
+
+
+@dataclass(frozen=True)
 class DoctorReport:
     config_path: str
     config_exists: bool
     providers: tuple[ProviderDiagnostic, ...]
     tailscale: ToolDiagnostic
     daemon: DaemonDiagnostic
+    workspaces: tuple[WorkspaceIdentityDiagnostic, ...]
 
 
 def inspect_providers(
@@ -71,6 +88,34 @@ def inspect_providers(
                 error=resolution.error,
             )
         )
+    return tuple(diagnostics)
+
+
+def inspect_workspace_identities(
+    projects: tuple[Project, ...] | list[Project],
+    registry: Store,
+) -> tuple[WorkspaceIdentityDiagnostic, ...]:
+    resolver = WorkspaceIdentityResolver(registry)
+    diagnostics = []
+    for project in projects:
+        for worktree in worktrees.discover(project):
+            identity = resolver.inspect(
+                root=worktree.path,
+                project=project.name,
+                name=worktree.name,
+            )
+            diagnostics.append(
+                WorkspaceIdentityDiagnostic(
+                    project=project.name,
+                    name=worktree.name,
+                    path=str(worktree.path),
+                    status=identity.status,
+                    memory_id=identity.memory_id,
+                    registry_id=identity.registry_id,
+                    ready=identity.ready,
+                    error=identity.error,
+                )
+            )
     return tuple(diagnostics)
 
 
@@ -171,15 +216,28 @@ def inspect_installation(
     config_path: Path,
     registry: ProviderRegistry,
     *,
+    state_dir: Path | None = None,
+    port: int = 33768,
     tailscale: ToolDiagnostic | None = None,
     daemon: DaemonDiagnostic | None = None,
 ) -> DoctorReport:
     exists = config_path.is_file()
     profiles = load_profiles(config_path) if exists else {}
+    projects = load_projects(config_path) if exists else []
+    db_path = (state_dir or Path.home() / ".local" / "state" / "depot") / "depot.db"
+    if db_path.is_file():
+        workspaces = inspect_workspace_identities(projects, Store(db_path))
+    else:
+        with tempfile.TemporaryDirectory() as temporary:
+            workspaces = inspect_workspace_identities(
+                projects,
+                Store(Path(temporary) / "depot.db"),
+            )
     return DoctorReport(
         config_path=str(config_path),
         config_exists=exists,
         providers=inspect_providers(profiles, registry),
         tailscale=tailscale or inspect_tailscale(),
-        daemon=daemon or inspect_daemon(port=33768),
+        daemon=daemon or inspect_daemon(port=port),
+        workspaces=workspaces,
     )

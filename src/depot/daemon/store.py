@@ -205,6 +205,19 @@ class Store:
             ).fetchone()
         return Workspace(*row) if row else None
 
+    def workspace_for_path(self, worktree_path: str) -> Workspace | None:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        target = Path(worktree_path).resolve()
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {columns} FROM workspaces"
+                " WHERE worktree_path IS NOT NULL AND retired_at IS NULL"
+            ).fetchall()
+        return next(
+            (Workspace(*row) for row in rows if Path(row[4]).resolve() == target),
+            None,
+        )
+
     def ensure_legacy_workspace(
         self,
         *,
@@ -296,6 +309,110 @@ class Store:
                     registered_at,
                     initialized_at,
                 ),
+            )
+            row = conn.execute(
+                f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
+            ).fetchone()
+        return Workspace(*row)
+
+    def replace_workspace_identity(
+        self,
+        *,
+        old_workspace_id: str,
+        new_workspace_id: str,
+        project: str,
+        name: str,
+        repo_path: str,
+        worktree_path: str,
+        registered_at: str,
+        initialized_at: str,
+        retired_at: str,
+    ) -> Workspace:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            old = conn.execute(
+                f"SELECT {columns} FROM workspaces"
+                " WHERE id = ? AND project = ? AND name = ? AND retired_at IS NULL",
+                (old_workspace_id, project, name),
+            ).fetchone()
+            if old is None:
+                raise ValueError("stale workspace identity is no longer active")
+            open_chat = conn.execute(
+                "SELECT 1 FROM chats"
+                " WHERE workspace_id = ? AND closed_at IS NULL AND trashed_at IS NULL LIMIT 1",
+                (old_workspace_id,),
+            ).fetchone()
+            if open_chat is not None:
+                raise ValueError("stale workspace identity still has open chats")
+            running_setup = conn.execute(
+                "SELECT 1 FROM setup_runs WHERE workspace_id = ? AND status = 'running' LIMIT 1",
+                (old_workspace_id,),
+            ).fetchone()
+            if running_setup is not None:
+                raise ValueError("stale workspace identity still has a running setup")
+            if conn.execute(
+                "SELECT 1 FROM workspaces WHERE id = ?", (new_workspace_id,)
+            ).fetchone():
+                raise ValueError("durable workspace identity is already registered")
+            conn.execute(
+                "UPDATE workspaces SET retired_at = ? WHERE id = ?",
+                (retired_at, old_workspace_id),
+            )
+            conn.execute(
+                "INSERT INTO workspaces"
+                " (id, project, name, repo_path, worktree_path, registered_at, initialized_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_workspace_id,
+                    project,
+                    name,
+                    repo_path,
+                    worktree_path,
+                    registered_at,
+                    initialized_at,
+                ),
+            )
+            row = conn.execute(
+                f"SELECT {columns} FROM workspaces WHERE id = ?", (new_workspace_id,)
+            ).fetchone()
+        return Workspace(*row)
+
+    def relocate_workspace_identity(
+        self,
+        *,
+        workspace_id: str,
+        project: str,
+        name: str,
+        repo_path: str,
+        worktree_path: str,
+    ) -> Workspace:
+        columns = ", ".join(field.name for field in fields(Workspace))
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute(
+                f"SELECT {columns} FROM workspaces"
+                " WHERE id = ? AND project = ? AND name = ? AND retired_at IS NULL",
+                (workspace_id, project, name),
+            ).fetchone()
+            if current is None:
+                raise ValueError("workspace identity is no longer active")
+            open_chat = conn.execute(
+                "SELECT 1 FROM chats"
+                " WHERE workspace_id = ? AND closed_at IS NULL AND trashed_at IS NULL LIMIT 1",
+                (workspace_id,),
+            ).fetchone()
+            if open_chat is not None:
+                raise ValueError("workspace identity still has open chats")
+            running_setup = conn.execute(
+                "SELECT 1 FROM setup_runs WHERE workspace_id = ? AND status = 'running' LIMIT 1",
+                (workspace_id,),
+            ).fetchone()
+            if running_setup is not None:
+                raise ValueError("workspace identity still has a running setup")
+            conn.execute(
+                "UPDATE workspaces SET repo_path = ?, worktree_path = ? WHERE id = ?",
+                (repo_path, worktree_path, workspace_id),
             )
             row = conn.execute(
                 f"SELECT {columns} FROM workspaces WHERE id = ?", (workspace_id,)
