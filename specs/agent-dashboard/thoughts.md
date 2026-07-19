@@ -89,6 +89,15 @@
   startup reconciliation lost because daemon startup should not hide filesystem mutation or let
   one malformed worktree stop the whole service; fully explicit reconciliation lost because it
   preserves avoidable first-run burden and permits routine state drift.
+- DECISION (dogfood UI integration, Davis, 2026-07-19) — use **vertical-slice convergence**:
+  keep the shell and API as the acceptance oracle while porting the Claude Design cockpit onto
+  proven Depot behavior one workflow at a time. Project onboarding, workspace creation/setup,
+  explicit native chat launch, intentional one-to-three-pane composition, workspace memory, and
+  mobile usability land in that order. The fully mocked cockpit is a design reference rather than
+  a replacement application; deferred handoff, messaging, parent/child, promotion, and archive
+  behavior must not masquerade as functional UI. Shell-only completion lost because it delays
+  daily usability feedback; a wholesale mockup transplant lost because it couples visual rewrite
+  risk to unfinished backend contracts.
 
 ## Grilling thread (2026-07-11)
 
