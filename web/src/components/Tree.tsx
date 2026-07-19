@@ -9,7 +9,7 @@ interface TreeProps {
   onToggle: (session: string, title: string) => void;
   onLaunch: (project: string, workspace: string, profile: string, prompt: string) => void;
   onCloseChat: (chatId: string) => void;
-  onCreateWorkspace: (project: string, branch: string) => void;
+  onCreateWorkspace: (project: string, branch: string, title: string, objective: string) => void;
   onArchive: (project: string, workspace: string) => void;
   onUnarchive: (project: string, workspace: string) => void;
   onTrash: (project: string, workspace: string) => void;
@@ -134,10 +134,12 @@ function NewWorkspaceForm({
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (branch: string) => void;
+  onSubmit: (branch: string, title: string, objective: string) => void;
   onCancel: () => void;
 }) {
   const [branch, setBranch] = useState('');
+  const [title, setTitle] = useState('');
+  const [objective, setObjective] = useState('');
   return (
     <div className="launch-form">
       <label>
@@ -148,8 +150,27 @@ function NewWorkspaceForm({
           onChange={(event) => setBranch(event.target.value)}
         />
       </label>
+      <label>
+        workspace title
+        <input
+          value={title}
+          placeholder="Investigate checkout race"
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <label>
+        objective
+        <textarea
+          value={objective}
+          placeholder="Find and fix duplicate charges."
+          onChange={(event) => setObjective(event.target.value)}
+        />
+      </label>
       <div className="launch-actions">
-        <button onClick={() => onSubmit(branch)} disabled={!branch.trim()}>
+        <button
+          onClick={() => onSubmit(branch, title, objective)}
+          disabled={!branch.trim() || !title.trim() || !objective.trim()}
+        >
           create
         </button>
         <button onClick={onCancel}>cancel</button>
@@ -387,9 +408,9 @@ function ProjectSection({
       </summary>
       {creating ? (
         <NewWorkspaceForm
-          onSubmit={(branch) => {
+          onSubmit={(branch, title, objective) => {
             setCreating(false);
-            onCreateWorkspace(project.name, branch);
+            onCreateWorkspace(project.name, branch, title, objective);
           }}
           onCancel={() => setCreating(false)}
         />

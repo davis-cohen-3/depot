@@ -227,7 +227,7 @@ test('a PR badge renders when provided', () => {
   expect(screen.getByText('#42 open')).toBeTruthy();
 });
 
-test('the new-workspace form submits a branch through onCreateWorkspace', () => {
+test('the new-workspace form submits branch, title, and objective', () => {
   const onCreateWorkspace = vi.fn();
   render(
     <Tree
@@ -240,9 +240,20 @@ test('the new-workspace form submits a branch through onCreateWorkspace', () => 
 
   fireEvent.click(screen.getByTitle('new workspace in depot'));
   fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/new' } });
+  fireEvent.change(screen.getByLabelText('workspace title'), {
+    target: { value: 'Build project onboarding' },
+  });
+  fireEvent.change(screen.getByLabelText('objective'), {
+    target: { value: 'Add local and GitHub projects.' },
+  });
   fireEvent.click(screen.getByText('create'));
 
-  expect(onCreateWorkspace).toHaveBeenCalledWith('depot', 'feat/new');
+  expect(onCreateWorkspace).toHaveBeenCalledWith(
+    'depot',
+    'feat/new',
+    'Build project onboarding',
+    'Add local and GitHub projects.',
+  );
 });
 
 test('a run control fires onStartDev for a dev-capable workspace with no server', () => {

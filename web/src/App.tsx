@@ -185,8 +185,8 @@ export function App() {
   );
 
   const handleCreateWorkspace = useCallback(
-    (project: string, branch: string) => {
-      createWorkspace(project, branch)
+    (project: string, branch: string, title: string, objective: string) => {
+      createWorkspace(project, branch, title, objective)
         .then(refresh)
         .catch((cause: unknown) => setError(String(cause)));
     },

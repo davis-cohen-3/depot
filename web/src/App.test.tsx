@@ -225,9 +225,20 @@ test('creating a workspace calls createWorkspace', async () => {
 
   fireEvent.click(screen.getByTitle('new workspace in depot'));
   fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/x' } });
+  fireEvent.change(screen.getByLabelText('workspace title'), {
+    target: { value: 'Build project onboarding' },
+  });
+  fireEvent.change(screen.getByLabelText('objective'), {
+    target: { value: 'Add local and GitHub projects.' },
+  });
   fireEvent.click(screen.getByText('create'));
 
-  expect(createWorkspace).toHaveBeenCalledWith('depot', 'feat/x');
+  expect(createWorkspace).toHaveBeenCalledWith(
+    'depot',
+    'feat/x',
+    'Build project onboarding',
+    'Add local and GitHub projects.',
+  );
 });
 
 test('starting a dev server opens its pane', async () => {

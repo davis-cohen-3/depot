@@ -114,8 +114,18 @@ export async function closeChat(chatId: string): Promise<void> {
   await post(`/api/chats/${encodeURIComponent(chatId)}/close`);
 }
 
-export async function createWorkspace(project: string, branch: string): Promise<WorkspaceNode> {
-  const response = await post('/api/workspaces', { project, branch });
+export async function createWorkspace(
+  project: string,
+  branch: string,
+  title: string,
+  objective: string,
+): Promise<WorkspaceNode> {
+  const response = await post('/api/workspaces', {
+    project,
+    branch,
+    title,
+    objective,
+  });
   return (await response.json()) as WorkspaceNode;
 }
 
