@@ -32,12 +32,29 @@ from depot.daemon.monitor import Monitor
 from depot.daemon.reconcile import prune_archived_workspaces, reconcile
 from depot.daemon.store import Chat, Store, Workspace
 from depot.ports import allocate_port
+from depot.project_registry import (
+    AddProjectInput,
+    ProjectRegistryError,
+    ProjectRegistryService,
+    project_data,
+)
+from depot.providers import default_provider_registry
 from depot.workspace.errors import WorkspaceError
 from depot.workspace.identity import WorkspaceIdentityResolver
 from depot.workspace.models import HistoryEntry, Orientation, ValidationIssue, WorkspaceMap
 from depot.workspace.service import WorkspaceService
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
+SETUP_LOG_LIMIT = 256 * 1024
+PROJECT_ERROR_STATUS = {
+    "invalid_project_name": 400,
+    "repository_invalid": 400,
+    "worktree_root_invalid": 400,
+    "destination_exists": 409,
+    "project_exists": 409,
+    "clone_failed": 502,
+    "github_cli_unavailable": 503,
+}
 
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
@@ -62,6 +79,24 @@ class CreateWorkspaceRequest(BaseModel):
     base: str = Field(default="origin/main", min_length=1, max_length=255)
 
 
+class InitializeWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=256)
+    objective: str = Field(min_length=1, max_length=4096)
+
+
+class WorkspaceCheckpointRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_updated_at: str = Field(min_length=1)
+    progress: str = Field(min_length=1)
+    current_position: str | None = None
+    next_milestone: str | None = None
+    blockers: tuple[str, ...] | None = None
+    related: tuple[str, ...] = ()
+
+
 class PrRequest(BaseModel):
     title: str = Field(default="", max_length=256)
     body: str = Field(default="", max_length=16384)
@@ -78,12 +113,30 @@ class WorkspaceMemoryProjection(BaseModel):
     history: tuple[HistoryEntry, ...]
 
 
+class SetupRunProjection(BaseModel):
+    id: str
+    workspace_id: str
+    command: str
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    exit_code: int | None
+
+
+class WorkspaceSetupProjection(BaseModel):
+    configured: bool
+    run: SetupRunProjection | None
+    log: str
+    truncated: bool
+
+
 def create_app(
     env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
 ) -> FastAPI:
     registry_path = projects_path or env.config_path
     dist = web_dist or DEFAULT_WEB_DIST
     bus = EventBus()
+    providers = default_provider_registry()
 
     def store() -> Store:
         return Store(env.state_dir / "depot.db")
@@ -314,12 +367,27 @@ def create_app(
                 }
             )
         profiles = load_profiles(registry_path)
+        profile_statuses = []
+        for name, profile in sorted(profiles.items()):
+            resolution = providers.resolve(profile)
+            profile_statuses.append(
+                {
+                    "name": name,
+                    "provider": profile.provider,
+                    "agent": profile.agent,
+                    "available": resolution.available,
+                    "executable": str(resolution.executable) if resolution.executable else None,
+                    "source": resolution.source,
+                    "error": resolution.error,
+                }
+            )
         return {
             "projects": projects,
             "unassigned": _chat_dicts(unassigned, live_ids, states),
             # Agent profiles feed the chat picker; non-agent profiles are the Terminal affordance.
             "profiles": sorted(name for name, p in profiles.items() if p.agent),
             "terminal_profiles": sorted(name for name, p in profiles.items() if not p.agent),
+            "profile_statuses": profile_statuses,
         }
 
     @app.post("/api/chats", status_code=201)
@@ -391,6 +459,79 @@ def create_app(
             history=service.history_list(root=worktree.path),
         )
 
+    @app.post("/api/workspaces/{project_name}/{workspace_name}/memory", status_code=201)
+    async def initialize_workspace_memory(
+        project_name: str,
+        workspace_name: str,
+        body: InitializeWorkspaceRequest,
+    ) -> dict[str, object]:
+        def blocking() -> WorkspaceMap:
+            project = project_or_404(project_name)
+            worktree = worktree_or_404(project, workspace_name)
+            manifest = store()
+            service = WorkspaceService(
+                state_dir=env.state_dir,
+                clock=lambda: datetime.now(timezone.utc),
+                id_factory=lambda: str(uuid.uuid4()),
+                registry=manifest,
+            )
+            try:
+                initialized = service.initialize(
+                    root=worktree.path,
+                    title=body.title,
+                    objective=body.objective,
+                )
+                service.register(
+                    root=worktree.path,
+                    project=project.name,
+                    name=worktree.name,
+                )
+            except WorkspaceError as error:
+                raise HTTPException(
+                    409,
+                    detail={"code": error.code, "message": error.message},
+                ) from error
+            return initialized
+
+        async with workspace_lock(project_name, workspace_name):
+            initialized = await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return asdict(initialized)
+
+    @app.post("/api/workspaces/{project_name}/{workspace_name}/checkpoints", status_code=201)
+    async def create_workspace_checkpoint(
+        project_name: str,
+        workspace_name: str,
+        body: WorkspaceCheckpointRequest,
+    ) -> dict[str, object]:
+        def blocking() -> dict[str, object]:
+            project = project_or_404(project_name)
+            worktree = worktree_or_404(project, workspace_name)
+            require_workspace_identity(project, worktree)
+            local_id = os.environ.get("DEPOT_USER_ID") or os.environ.get("USER") or "unknown"
+            try:
+                checkpoint = workspace_service().checkpoint(
+                    root=worktree.path,
+                    expected_updated_at=body.expected_updated_at,
+                    author=f"human:{local_id}",
+                    progress=body.progress,
+                    current_position=body.current_position,
+                    next_milestone=body.next_milestone,
+                    blockers=body.blockers,
+                    related=body.related,
+                )
+            except WorkspaceError as error:
+                raise HTTPException(
+                    409,
+                    detail={"code": error.code, "message": error.message},
+                ) from error
+            return asdict(checkpoint)
+
+        async with workspace_lock(project_name, workspace_name):
+            checkpoint = await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return checkpoint
+
     @app.post("/api/chats/{chat_id}/close")
     async def close(chat_id: str) -> dict[str, bool]:
         def blocking_close() -> None:
@@ -408,6 +549,22 @@ def create_app(
         await asyncio.to_thread(blocking_close)
         bus.publish({"type": "tree_changed"})
         return {"ok": True}
+
+    @app.post("/api/projects", status_code=201)
+    async def add_project(body: AddProjectInput) -> dict[str, object]:
+        def blocking() -> Project:
+            service = ProjectRegistryService(config_path=registry_path, home=Path.home())
+            try:
+                return service.add(body)
+            except ProjectRegistryError as error:
+                raise HTTPException(
+                    PROJECT_ERROR_STATUS.get(error.code, 400),
+                    detail={"code": error.code, "message": str(error)},
+                ) from error
+
+        project = await asyncio.to_thread(blocking)
+        bus.publish({"type": "tree_changed"})
+        return project_data(project)
 
     @app.post("/api/workspaces", status_code=201)
     async def create_workspace(body: CreateWorkspaceRequest) -> dict[str, object]:
@@ -534,6 +691,60 @@ def create_app(
             )
         bus.publish({"type": "tree_changed"})
         return {"setup_run_id": run_id, "status": "running"}
+
+    @app.get("/api/workspaces/{project_name}/{workspace_name}/setup")
+    async def workspace_setup(
+        project_name: str,
+        workspace_name: str,
+    ) -> WorkspaceSetupProjection:
+        def blocking() -> WorkspaceSetupProjection:
+            project = project_or_404(project_name)
+            worktree_or_404(project, workspace_name)
+            manifest = store()
+            registration = manifest.workspace_for_pair(project_name, workspace_name)
+            run = manifest.latest_setup_run(registration.id) if registration is not None else None
+            if run is None:
+                return WorkspaceSetupProjection(
+                    configured=bool(project.setup_cmd),
+                    run=None,
+                    log="",
+                    truncated=False,
+                )
+            log_path = Path(run.log_path).resolve()
+            allowed = (env.state_dir / "setup" / run.workspace_id).resolve()
+            if not log_path.is_relative_to(allowed):
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "setup_log_invalid",
+                        "message": "setup log path is outside the managed state directory",
+                    },
+                )
+            log = ""
+            truncated = False
+            if log_path.is_file():
+                size = log_path.stat().st_size
+                truncated = size > SETUP_LOG_LIMIT
+                with log_path.open("rb") as stream:
+                    if truncated:
+                        stream.seek(-SETUP_LOG_LIMIT, 2)
+                    log = stream.read().decode("utf-8", errors="replace")
+            return WorkspaceSetupProjection(
+                configured=bool(project.setup_cmd),
+                run=SetupRunProjection(
+                    id=run.id,
+                    workspace_id=run.workspace_id,
+                    command=run.command,
+                    status=run.status,
+                    started_at=run.started_at,
+                    finished_at=run.finished_at,
+                    exit_code=run.exit_code,
+                ),
+                log=log,
+                truncated=truncated,
+            )
+
+        return await asyncio.to_thread(blocking)
 
     @app.post("/api/workspaces/{project}/{workspace}/archive")
     async def archive_workspace(project: str, workspace: str) -> dict[str, bool]:

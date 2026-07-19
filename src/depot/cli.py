@@ -19,6 +19,12 @@ from depot.daemon.env import resolve_env
 from depot.daemon.store import Store
 from depot.doctor import inspect_installation
 from depot.install import install_launch_agent
+from depot.project_registry import (
+    AddProjectInput,
+    ProjectRegistryError,
+    ProjectRegistryService,
+    project_data,
+)
 from depot.providers import default_provider_registry
 from depot.workspace.errors import WorkspaceError
 from depot.workspace.identity import WorkspaceIdentityResolver
@@ -62,6 +68,12 @@ def _parser() -> argparse.ArgumentParser:
     install.add_argument("--uv", type=Path)
     install.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     install.add_argument("--json", action="store_true")
+    project = commands.add_parser("project")
+    project.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    project.add_argument("--json", action="store_true")
+    project_commands = project.add_subparsers(dest="command", required=True)
+    project_add = project_commands.add_parser("add")
+    project_add.add_argument("--input", required=True)
     workspace = commands.add_parser("workspace")
     workspace.add_argument("--root", type=Path, default=Path.cwd())
     workspace.add_argument("--json", action="store_true")
@@ -184,6 +196,34 @@ def run(
                 f"Depot daemon {result.action} via {result.plist_path} "
                 f"({'updated' if result.changed else 'unchanged'})\n"
             )
+        return 0
+    if args.surface == "project":
+        try:
+            payload = AddProjectInput.model_validate(_read_input(args.input, stdin))
+            project_service = ProjectRegistryService(
+                config_path=args.config,
+                home=Path(environ.get("HOME") or Path.home()).expanduser(),
+            )
+            result = project_service.add(payload)
+        except ProjectRegistryError as error:
+            data = {"ok": False, "error": {"code": error.code, "message": str(error)}}
+            if args.json:
+                stderr.write(json.dumps(data) + "\n")
+            else:
+                stderr.write(f"{error.code}: {error}\n")
+            return 1
+        except (OSError, json.JSONDecodeError, ValidationError) as error:
+            data = {"ok": False, "error": {"code": "invalid_input", "message": str(error)}}
+            if args.json:
+                stderr.write(json.dumps(data) + "\n")
+            else:
+                stderr.write(f"invalid_input: {error}\n")
+            return 1
+        data = project_data(result)
+        if args.json:
+            stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
+        else:
+            stdout.write(f"{result.name} ({result.repo})\n")
         return 0
     env = resolve_env(environ)
     registry = None

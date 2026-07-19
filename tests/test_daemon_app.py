@@ -268,6 +268,63 @@ def test_app_uses_config_path_from_daemon_environment(tmp_path: Path) -> None:
     assert [project["name"] for project in tree["projects"]] == ["testproj"]
 
 
+def test_project_add_api_registers_local_repository_and_refreshes_tree(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = make_env(state_dir=state_dir)
+    registry = tmp_path / "projects.yaml"
+    registry.write_text("profiles: {}\nprojects: {}\n", encoding="utf-8")
+    repo = init_worktree(tmp_path / "code", "depot")
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(
+        client,
+        "/api/projects",
+        {
+            "name": "depot",
+            "source": {"kind": "local", "path": str(repo)},
+            "worktree_root": str(tmp_path / "workspaces" / "depot"),
+            "setup_cmd": "make setup",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "name": "depot",
+        "repo": str(repo.resolve()),
+        "worktree_root": str((tmp_path / "workspaces" / "depot").resolve()),
+        "setup_cmd": "make setup",
+        "dev_cmd": None,
+        "archive_cmd": None,
+        "single_instance": True,
+    }
+    assert [project["name"] for project in client.get("/api/tree").json()["projects"]] == ["depot"]
+
+
+def test_project_add_api_returns_typed_invalid_repository_error(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = make_env(state_dir=state_dir)
+    registry = tmp_path / "projects.yaml"
+    registry.write_text("profiles: {}\nprojects: {}\n", encoding="utf-8")
+    source = tmp_path / "not-a-repository"
+    source.mkdir()
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(
+        client,
+        "/api/projects",
+        {"name": "notes", "source": {"kind": "local", "path": str(source)}},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "repository_invalid"
+
+
 def test_tree_surfaces_recorded_transition_state(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"
@@ -332,6 +389,70 @@ def test_workspace_memory_projection_is_read_only_and_typed(tmp_path: Path) -> N
     assert data["history"][0]["record_id"] == checkpoint.record_id
 
 
+def test_workspace_memory_api_initializes_and_registers_existing_worktree(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = make_env(state_dir=state_dir)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = post_json(
+        client,
+        "/api/workspaces/testproj/main/memory",
+        {"title": "Investigate checkout", "objective": "Find the payment race."},
+    )
+
+    assert response.status_code == 201
+    created = response.json()
+    registered = Store(state_dir / "depot.db").workspace_for_pair("testproj", "main")
+    assert registered is not None
+    assert created["workspace_id"] == registered.id
+    assert created["objective"] == "Find the payment race."
+    assert (worktree / ".workspace" / "workspace.md").is_file()
+    assert client.get("/api/workspaces/testproj/main/memory").json()["map"]["workspace_id"] == (
+        registered.id
+    )
+
+
+def test_workspace_checkpoint_api_updates_memory_and_history(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = make_env(state_dir=state_dir)
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(tmp_path, root)
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+    initialized = post_json(
+        client,
+        "/api/workspaces/testproj/main/memory",
+        {"title": "Investigate checkout", "objective": "Find the payment race."},
+    ).json()
+
+    response = post_json(
+        client,
+        "/api/workspaces/testproj/main/checkpoints",
+        {
+            "expected_updated_at": initialized["updated_at"],
+            "progress": "Reproduced the duplicate charge.",
+            "current_position": "Race is isolated to webhook replay.",
+            "next_milestone": "Implement the idempotency guard.",
+        },
+    )
+
+    assert response.status_code == 201
+    checkpoint = response.json()
+    memory = client.get("/api/workspaces/testproj/main/memory").json()
+    assert memory["map"]["updated_at"] == checkpoint["updated_at"]
+    assert memory["map"]["current_position"] == "Race is isolated to webhook replay."
+    assert memory["history"][0]["record_id"] == checkpoint["record_id"]
+
+
 def test_tree_projects_workspace_identity_memory_and_setup_state(tmp_path: Path) -> None:
     env = make_env(state_dir=tmp_path)
     root = tmp_path / "workspaces"
@@ -370,6 +491,65 @@ def test_tree_projects_workspace_identity_memory_and_setup_state(tmp_path: Path)
     assert workspace["memory_initialized"] is True
     assert workspace["setup"]["status"] == "failed"
     assert workspace["setup"]["exit_code"] == 7
+
+
+def test_workspace_setup_projection_reads_persisted_run_and_log(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    env = make_env(state_dir=state_dir)
+    root = tmp_path / "workspaces"
+    worktree = init_worktree(root, "main")
+    registry = write_registry(tmp_path, root, setup_cmd="make setup")
+    service = WorkspaceService(
+        state_dir=state_dir,
+        clock=lambda: datetime(2026, 7, 19, 15, 0, tzinfo=timezone.utc),
+        id_factory=lambda: "019f77bb-7f19-77a3-9252-2b057256faa7",
+        registry=Store(state_dir / "depot.db"),
+    )
+    initialized = service.initialize(
+        root=worktree,
+        title="Depot delivery",
+        objective="Make setup observable.",
+    )
+    service.register(root=worktree, project="testproj", name="main")
+    log_path = state_dir / "setup" / initialized.workspace_id / "setup-1.log"
+    log_path.parent.mkdir(parents=True)
+    log_path.write_text("installing\nsetup failed\n", encoding="utf-8")
+    store = Store(state_dir / "depot.db")
+    store.start_setup_run(
+        run_id="setup-1",
+        workspace_id=initialized.workspace_id,
+        command="make setup",
+        log_path=str(log_path),
+        started_at="2026-07-19T15:00:00Z",
+    )
+    store.finish_setup_run(
+        "setup-1",
+        status="failed",
+        finished_at="2026-07-19T15:00:03Z",
+        exit_code=2,
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    response = client.get("/api/workspaces/testproj/main/setup")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "configured": True,
+        "run": {
+            "id": "setup-1",
+            "workspace_id": initialized.workspace_id,
+            "command": "make setup",
+            "status": "failed",
+            "started_at": "2026-07-19T15:00:00Z",
+            "finished_at": "2026-07-19T15:00:03Z",
+            "exit_code": 2,
+        },
+        "log": "installing\nsetup failed\n",
+        "truncated": False,
+    }
 
 
 def test_tree_puts_orphan_chats_in_missing_workspace(tmp_path: Path) -> None:
@@ -446,6 +626,46 @@ def test_tree_includes_profile_names(tmp_path: Path) -> None:
     tree = client.get("/api/tree").json()
 
     assert tree["profiles"] == ["claude", "codex"]
+
+
+def test_tree_includes_provider_neutral_profile_readiness(tmp_path: Path) -> None:
+    env = make_env(state_dir=tmp_path / "state")
+    env.state_dir.mkdir()
+    root = tmp_path / "workspaces"
+    init_worktree(root, "main")
+    registry = write_registry(
+        tmp_path,
+        root,
+        extra_profiles={
+            "local-ready": {
+                "launch": "/bin/sh",
+                "provider": "local",
+                "agent": True,
+            },
+            "local-missing": {
+                "launch": "/definitely/missing/depot-agent",
+                "provider": "local",
+                "agent": True,
+            },
+        },
+    )
+    client = TestClient(
+        create_app(env, projects_path=registry), base_url=f"http://localhost:{env.port}"
+    )
+
+    statuses = {item["name"]: item for item in client.get("/api/tree").json()["profile_statuses"]}
+
+    assert statuses["local-ready"] == {
+        "name": "local-ready",
+        "provider": "local",
+        "agent": True,
+        "available": True,
+        "executable": "/bin/sh",
+        "source": "explicit",
+        "error": None,
+    }
+    assert statuses["local-missing"]["available"] is False
+    assert "unavailable" in statuses["local-missing"]["error"]
 
 
 @pytest.mark.parametrize(
