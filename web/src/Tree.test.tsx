@@ -78,6 +78,7 @@ const defaults = {
   onToggle: () => {},
   onLaunch: () => {},
   onCloseChat: () => {},
+  onSelectWorkspace: () => {},
   onCreateWorkspace: () => {},
   onArchive: () => {},
   onUnarchive: () => {},

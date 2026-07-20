@@ -1,23 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  addProject,
   archiveWorkspace,
   closeChat,
   createPr,
   createWorkspace,
+  createWorkspaceCheckpoint,
   fetchPrStatus,
   fetchTree,
+  fetchWorkspaceMemory,
+  fetchWorkspaceSetup,
+  initializeWorkspaceMemory,
   launchChat,
+  retryWorkspaceSetup,
   startDevServer,
   stopDevServer,
   trashWorkspace,
   unarchiveWorkspace,
   type DevConflict,
+  type AddProjectInput,
   type Tree as TreeData,
+  type WorkspaceMemoryProjection,
+  type WorkspaceCheckpointInput,
+  type WorkspaceSetupProjection,
 } from './api.ts';
+import { AddProjectForm } from './components/AddProjectForm.tsx';
+import { WorkspaceOverview } from './components/WorkspaceOverview.tsx';
 import { Tree } from './components/Tree.tsx';
 import { PaneGrid } from './components/PaneGrid.tsx';
 import { useEvents, type DaemonEvent } from './useEvents.ts';
-import { usePanes, type Pane } from './usePanes.ts';
+import { restorePanes, usePanes, type Pane } from './usePanes.ts';
 import { chatIdFromPath } from './deeplink.ts';
 
 export function App() {
@@ -25,8 +37,18 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [prBadges, setPrBadges] = useState<Record<string, string>>({});
   const [setupLogs, setSetupLogs] = useState<Record<string, string[]>>({});
+  const [addingProject, setAddingProject] = useState(false);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<{
+    project: string;
+    workspace: string;
+    memoryInitialized: boolean;
+  } | null>(null);
+  const [workspaceMemory, setWorkspaceMemory] = useState<WorkspaceMemoryProjection | null>(null);
+  const [workspaceSetup, setWorkspaceSetup] = useState<WorkspaceSetupProjection | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const layoutHydrated = useRef(false);
   const prFetched = useRef<Set<string>>(new Set());
-  const { panes, toggle, open, close } = usePanes();
+  const { panes, toggle, open, close, replace } = usePanes();
   // Phone layout is tree-OR-single-pane (no grid); this drives which the shell shows. Ignored on
   // desktop, where CSS keeps both. Opening a pane navigates to it; a bar button returns to the tree.
   const [mobileView, setMobileView] = useState<'tree' | 'panes'>('tree');
@@ -107,6 +129,33 @@ export function App() {
 
   useEffect(refresh, [refresh]);
   useEvents(refresh, handleEvent);
+
+  useEffect(() => {
+    if (!tree || layoutHydrated.current) return;
+    const chats = tree.projects
+      .flatMap((project) => project.workspaces)
+      .flatMap((workspace) => workspace.chats)
+      .concat(tree.unassigned);
+    const liveSessions = new Set(
+      chats.filter((chat) => chat.live).map((chat) => chat.tmux_session),
+    );
+    const liveWorkspaces = new Set(
+      tree.projects.flatMap((project) =>
+        project.workspaces
+          .filter((workspace) => !workspace.missing)
+          .map((workspace) => `${project.name}/${workspace.name}`),
+      ),
+    );
+    replace(
+      restorePanes(window.localStorage.getItem('depot.panes.v1'), liveSessions, liveWorkspaces),
+    );
+    layoutHydrated.current = true;
+  }, [replace, tree]);
+
+  useEffect(() => {
+    if (!layoutHydrated.current) return;
+    window.localStorage.setItem('depot.panes.v1', JSON.stringify(panes));
+  }, [panes]);
 
   // ntfy deep link: read /chat/<id> once on load, then clean the URL so a refresh doesn't re-fire.
   const pendingChatId = useRef<string | null>(null);
@@ -192,6 +241,82 @@ export function App() {
     },
     [refresh],
   );
+
+  const handleAddProject = useCallback(
+    (input: AddProjectInput) => {
+      addProject(input)
+        .then(() => {
+          setAddingProject(false);
+          refresh();
+        })
+        .catch((cause: unknown) => setError(String(cause)));
+    },
+    [refresh],
+  );
+
+  const handleSelectWorkspace = useCallback(
+    (project: string, workspace: string, memoryInitialized: boolean) => {
+      setSelectedWorkspace({ project, workspace, memoryInitialized });
+      setWorkspaceMemory(null);
+      setWorkspaceSetup(null);
+      setWorkspaceLoading(true);
+      const memoryRequest = memoryInitialized
+        ? fetchWorkspaceMemory(project, workspace)
+        : Promise.resolve(null);
+      Promise.all([memoryRequest, fetchWorkspaceSetup(project, workspace)])
+        .then(([memory, setup]) => {
+          setWorkspaceMemory(memory);
+          setWorkspaceSetup(setup);
+          setError(null);
+        })
+        .catch((cause: unknown) => setError(String(cause)))
+        .finally(() => setWorkspaceLoading(false));
+    },
+    [],
+  );
+
+  const handleInitializeMemory = useCallback(
+    (title: string, objective: string) => {
+      if (!selectedWorkspace) return;
+      const { project, workspace } = selectedWorkspace;
+      initializeWorkspaceMemory(project, workspace, title, objective)
+        .then(() =>
+          Promise.all([
+            fetchWorkspaceMemory(project, workspace),
+            fetchWorkspaceSetup(project, workspace),
+          ]),
+        )
+        .then(([memory, setup]) => {
+          setWorkspaceMemory(memory);
+          setWorkspaceSetup(setup);
+          setSelectedWorkspace({ project, workspace, memoryInitialized: true });
+          refresh();
+        })
+        .catch((cause: unknown) => setError(String(cause)));
+    },
+    [refresh, selectedWorkspace],
+  );
+
+  const handleCheckpoint = useCallback(
+    (input: WorkspaceCheckpointInput) => {
+      if (!selectedWorkspace) return;
+      const { project, workspace } = selectedWorkspace;
+      createWorkspaceCheckpoint(project, workspace, input)
+        .then(() => fetchWorkspaceMemory(project, workspace))
+        .then(setWorkspaceMemory)
+        .catch((cause: unknown) => setError(String(cause)));
+    },
+    [selectedWorkspace],
+  );
+
+  const handleRetrySetup = useCallback(() => {
+    if (!selectedWorkspace) return;
+    const { project, workspace } = selectedWorkspace;
+    retryWorkspaceSetup(project, workspace)
+      .then(() => fetchWorkspaceSetup(project, workspace))
+      .then(setWorkspaceSetup)
+      .catch((cause: unknown) => setError(String(cause)));
+  }, [selectedWorkspace]);
 
   const handleArchive = useCallback(
     (project: string, workspace: string) => {
@@ -320,8 +445,16 @@ export function App() {
         ) : null}
       </div>
       <aside className="sidebar">
-        <h1 className="brand">depot</h1>
+        <div className="sidebar-heading">
+          <h1 className="brand">depot</h1>
+          <button className="add-project" onClick={() => setAddingProject(true)}>
+            Add project
+          </button>
+        </div>
         {error ? <p className="error">{error}</p> : null}
+        {addingProject ? (
+          <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
+        ) : null}
         {tree ? (
           <Tree
             tree={tree}
@@ -331,6 +464,7 @@ export function App() {
             onToggle={toggleTerminal}
             onLaunch={handleLaunch}
             onCloseChat={handleCloseChat}
+            onSelectWorkspace={handleSelectWorkspace}
             onCreateWorkspace={handleCreateWorkspace}
             onArchive={handleArchive}
             onUnarchive={handleUnarchive}
@@ -345,7 +479,21 @@ export function App() {
           <p className="loading">loading…</p>
         )}
       </aside>
-      <PaneGrid panes={panes} onClose={close} />
+      {panes.length === 0 && selectedWorkspace ? (
+        <WorkspaceOverview
+          project={selectedWorkspace.project}
+          workspace={selectedWorkspace.workspace}
+          memory={workspaceMemory}
+          setup={workspaceSetup}
+          memoryInitialized={selectedWorkspace.memoryInitialized}
+          loading={workspaceLoading}
+          onCheckpoint={handleCheckpoint}
+          onRetrySetup={handleRetrySetup}
+          onInitialize={handleInitializeMemory}
+        />
+      ) : (
+        <PaneGrid panes={panes} onClose={close} />
+      )}
     </div>
   );
 }

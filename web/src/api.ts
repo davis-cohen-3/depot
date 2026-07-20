@@ -18,6 +18,9 @@ export interface DevServer {
 
 export interface WorkspaceNode {
   name: string;
+  workspace_id?: string | null;
+  memory_initialized?: boolean;
+  setup?: SetupRun | null;
   path: string | null;
   branch: string | null;
   dirty: boolean | null;
@@ -41,6 +44,17 @@ export interface Tree {
   unassigned: ChatNode[];
   profiles: string[];
   terminal_profiles: string[];
+  profile_statuses?: ProfileStatus[];
+}
+
+export interface ProfileStatus {
+  name: string;
+  provider: string;
+  agent: boolean;
+  available: boolean;
+  executable: string | null;
+  source: string | null;
+  error: string | null;
 }
 
 export interface DevConflict {
@@ -81,10 +95,103 @@ export interface Artifact {
   content: string;
 }
 
+export type ProjectSource =
+  { kind: 'local'; path: string } | { kind: 'github'; repository: string; destination: string };
+
+export interface AddProjectInput {
+  name: string;
+  source: ProjectSource;
+  worktree_root?: string;
+  setup_cmd?: string;
+  dev_cmd?: string;
+  archive_cmd?: string;
+  single_instance?: boolean;
+}
+
+export interface RegisteredProject {
+  name: string;
+  repo: string;
+  worktree_root: string;
+  setup_cmd: string | null;
+  dev_cmd: string | null;
+  archive_cmd: string | null;
+  single_instance: boolean;
+}
+
+export interface WorkspaceOrientation {
+  workspace_id: string;
+  updated_at: string;
+  title: string;
+  objective: string;
+  state: string;
+  current_position: string;
+  next_milestone: string;
+  blockers: string[];
+  active_documents: string[];
+  recent_records: string[];
+  handoff: string | null;
+}
+
+export interface ValidationIssue {
+  code: string;
+  message: string;
+  path: string;
+}
+
+export interface HistoryEntry {
+  record_id: string;
+  record_type: string;
+  created_at: string;
+  path: string;
+}
+
+export interface WorkspaceMemoryProjection {
+  map: WorkspaceOrientation;
+  validation: { valid: boolean; issues: ValidationIssue[] };
+  history: HistoryEntry[];
+}
+
+export interface WorkspaceCheckpointInput {
+  expected_updated_at: string;
+  progress: string;
+  current_position?: string;
+  next_milestone?: string;
+  blockers?: string[];
+  related?: string[];
+}
+
+export interface WorkspaceCheckpointResult {
+  record_id: string;
+  path: string;
+  updated_at: string;
+}
+
+export interface SetupRun {
+  id: string;
+  workspace_id: string;
+  command: string;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  exit_code: number | null;
+}
+
+export interface WorkspaceSetupProjection {
+  configured: boolean;
+  run: SetupRun | null;
+  log: string;
+  truncated: boolean;
+}
+
 export async function fetchTree(): Promise<Tree> {
   const response = await fetch('/api/tree');
   if (!response.ok) throw new Error(`tree fetch failed: ${response.status}`);
   return (await response.json()) as Tree;
+}
+
+export async function addProject(input: AddProjectInput): Promise<RegisteredProject> {
+  const response = await post('/api/projects', input);
+  return (await response.json()) as RegisteredProject;
 }
 
 async function post(url: string, body?: object): Promise<Response> {
@@ -131,6 +238,50 @@ export async function createWorkspace(
 
 function workspacePath(project: string, workspace: string, suffix: string): string {
   return `/api/workspaces/${encodeURIComponent(project)}/${encodeURIComponent(workspace)}/${suffix}`;
+}
+
+export async function fetchWorkspaceMemory(
+  project: string,
+  workspace: string,
+): Promise<WorkspaceMemoryProjection> {
+  const response = await fetch(workspacePath(project, workspace, 'memory'));
+  if (!response.ok) throw new Error(`workspace memory fetch failed: ${response.status}`);
+  return (await response.json()) as WorkspaceMemoryProjection;
+}
+
+export async function initializeWorkspaceMemory(
+  project: string,
+  workspace: string,
+  title: string,
+  objective: string,
+): Promise<{ workspace_id: string }> {
+  const response = await post(workspacePath(project, workspace, 'memory'), {
+    title,
+    objective,
+  });
+  return (await response.json()) as { workspace_id: string };
+}
+
+export async function createWorkspaceCheckpoint(
+  project: string,
+  workspace: string,
+  input: WorkspaceCheckpointInput,
+): Promise<WorkspaceCheckpointResult> {
+  const response = await post(workspacePath(project, workspace, 'checkpoints'), input);
+  return (await response.json()) as WorkspaceCheckpointResult;
+}
+
+export async function fetchWorkspaceSetup(
+  project: string,
+  workspace: string,
+): Promise<WorkspaceSetupProjection> {
+  const response = await fetch(workspacePath(project, workspace, 'setup'));
+  if (!response.ok) throw new Error(`workspace setup fetch failed: ${response.status}`);
+  return (await response.json()) as WorkspaceSetupProjection;
+}
+
+export async function retryWorkspaceSetup(project: string, workspace: string): Promise<void> {
+  await post(workspacePath(project, workspace, 'setup/retry'));
 }
 
 export async function archiveWorkspace(project: string, workspace: string): Promise<void> {

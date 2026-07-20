@@ -9,6 +9,7 @@ interface TreeProps {
   onToggle: (session: string, title: string) => void;
   onLaunch: (project: string, workspace: string, profile: string, prompt: string) => void;
   onCloseChat: (chatId: string) => void;
+  onSelectWorkspace: (project: string, workspace: string, memoryInitialized: boolean) => void;
   onCreateWorkspace: (project: string, branch: string, title: string, objective: string) => void;
   onArchive: (project: string, workspace: string) => void;
   onUnarchive: (project: string, workspace: string) => void;
@@ -190,6 +191,7 @@ function WorkspaceRow({
   onToggle,
   onLaunch,
   onCloseChat,
+  onSelectWorkspace,
   onArchive,
   onUnarchive,
   onTrash,
@@ -209,6 +211,7 @@ function WorkspaceRow({
   onToggle: TreeProps['onToggle'];
   onLaunch: TreeProps['onLaunch'];
   onCloseChat: TreeProps['onCloseChat'];
+  onSelectWorkspace: TreeProps['onSelectWorkspace'];
   onArchive: TreeProps['onArchive'];
   onUnarchive: TreeProps['onUnarchive'];
   onTrash: TreeProps['onTrash'];
@@ -229,7 +232,15 @@ function WorkspaceRow({
   return (
     <li className={rowClass.join(' ')}>
       <div className="workspace-row">
-        {workspace.name}
+        <button
+          className="workspace-link"
+          aria-label={`Open workspace ${workspace.name}`}
+          onClick={() =>
+            onSelectWorkspace(project, workspace.name, workspace.memory_initialized ?? false)
+          }
+        >
+          {workspace.name}
+        </button>
         {workspace.branch ? <span className="branch">{workspace.branch}</span> : null}
         {workspace.dirty ? <span className="dirty">●</span> : null}
         {workspace.missing ? <span className="branch">missing</span> : null}
@@ -379,6 +390,7 @@ function ProjectSection({
   onToggle,
   onLaunch,
   onCloseChat,
+  onSelectWorkspace,
   onArchive,
   onUnarchive,
   onTrash,
@@ -431,6 +443,7 @@ function ProjectSection({
               onToggle={onToggle}
               onLaunch={onLaunch}
               onCloseChat={onCloseChat}
+              onSelectWorkspace={onSelectWorkspace}
               onArchive={onArchive}
               onUnarchive={onUnarchive}
               onTrash={onTrash}

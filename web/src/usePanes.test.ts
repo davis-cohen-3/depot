@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import { usePanes, type Pane } from './usePanes.ts';
+import { restorePanes, usePanes, type Pane } from './usePanes.ts';
 
 const terminal = (session: string): Pane => ({
   kind: 'terminal',
@@ -69,4 +69,56 @@ test('diff and markdown panes coexist with terminals, keyed by id', () => {
     }),
   );
   expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a', 'md:depot/main']);
+});
+
+test('the compose deck keeps at most three deliberate panes', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.open(terminal('chat-a')));
+  act(() => result.current.open(terminal('chat-b')));
+  act(() => result.current.open(terminal('chat-c')));
+  act(() => result.current.open(terminal('chat-d')));
+
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a', 'chat-b', 'chat-c']);
+});
+
+test('tree toggles cannot bypass the three-pane limit', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.toggle(terminal('chat-a')));
+  act(() => result.current.toggle(terminal('chat-b')));
+  act(() => result.current.toggle(terminal('chat-c')));
+  act(() => result.current.toggle(terminal('chat-d')));
+
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['chat-a', 'chat-b', 'chat-c']);
+});
+
+test('restored layouts keep only live sessions and existing workspaces', () => {
+  const stored = JSON.stringify([
+    terminal('chat-live'),
+    terminal('chat-stale'),
+    {
+      kind: 'diff',
+      id: 'diff:depot/main',
+      title: 'diff · main',
+      project: 'depot',
+      workspace: 'main',
+    },
+    {
+      kind: 'markdown',
+      id: 'md:depot/gone',
+      title: 'md · gone',
+      project: 'depot',
+      workspace: 'gone',
+    },
+  ]);
+
+  const restored = restorePanes(stored, new Set(['chat-live']), new Set(['depot/main']));
+
+  expect(restored.map((pane) => pane.id)).toEqual(['chat-live', 'diff:depot/main']);
+});
+
+test('invalid persisted layout data restores an empty deck', () => {
+  expect(restorePanes('{not json', new Set(), new Set())).toEqual([]);
+  expect(restorePanes(JSON.stringify({ panes: [] }), new Set(), new Set())).toEqual([]);
 });

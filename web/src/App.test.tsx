@@ -10,12 +10,18 @@ const archiveWorkspace = vi.fn();
 const unarchiveWorkspace = vi.fn();
 const trashWorkspace = vi.fn();
 const createWorkspace = vi.fn();
+const addProject = vi.fn();
 const createPr = vi.fn();
 const fetchPrStatus = vi.fn();
 const startDevServer = vi.fn();
 const stopDevServer = vi.fn();
 const fetchDiff = vi.fn();
 const fetchFile = vi.fn();
+const fetchWorkspaceMemory = vi.fn();
+const fetchWorkspaceSetup = vi.fn();
+const createWorkspaceCheckpoint = vi.fn();
+const retryWorkspaceSetup = vi.fn();
+const initializeWorkspaceMemory = vi.fn();
 
 vi.mock('./api.ts', () => ({
   fetchTree: () => fetchTree(),
@@ -25,12 +31,18 @@ vi.mock('./api.ts', () => ({
   unarchiveWorkspace: (...args: unknown[]) => unarchiveWorkspace(...args),
   trashWorkspace: (...args: unknown[]) => trashWorkspace(...args),
   createWorkspace: (...args: unknown[]) => createWorkspace(...args),
+  addProject: (...args: unknown[]) => addProject(...args),
   createPr: (...args: unknown[]) => createPr(...args),
   fetchPrStatus: (...args: unknown[]) => fetchPrStatus(...args),
   startDevServer: (...args: unknown[]) => startDevServer(...args),
   stopDevServer: (...args: unknown[]) => stopDevServer(...args),
   fetchDiff: (...args: unknown[]) => fetchDiff(...args),
   fetchFile: (...args: unknown[]) => fetchFile(...args),
+  fetchWorkspaceMemory: (...args: unknown[]) => fetchWorkspaceMemory(...args),
+  fetchWorkspaceSetup: (...args: unknown[]) => fetchWorkspaceSetup(...args),
+  createWorkspaceCheckpoint: (...args: unknown[]) => createWorkspaceCheckpoint(...args),
+  retryWorkspaceSetup: (...args: unknown[]) => retryWorkspaceSetup(...args),
+  initializeWorkspaceMemory: (...args: unknown[]) => initializeWorkspaceMemory(...args),
 }));
 vi.mock('./useEvents.ts', () => ({ useEvents: () => {} }));
 vi.mock('./components/TerminalPane.tsx', () => ({
@@ -67,6 +79,8 @@ const tree: TreeData = {
           behind: 0,
           missing: false,
           archived: false,
+          workspace_id: 'workspace-1',
+          memory_initialized: true,
           chats: [chat],
           dev_server: null,
         },
@@ -80,10 +94,42 @@ const tree: TreeData = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
   window.history.replaceState({}, '', '/');
   fetchTree.mockResolvedValue(tree);
   fetchPrStatus.mockResolvedValue('—'); // lazy on-load fetch: no PR by default
   createWorkspace.mockResolvedValue(undefined);
+  addProject.mockResolvedValue(undefined);
+  fetchWorkspaceMemory.mockResolvedValue({
+    map: {
+      workspace_id: 'workspace-1',
+      updated_at: '2026-07-20T10:00:00Z',
+      title: 'Depot delivery',
+      objective: 'Ready to dogfood Depot.',
+      state: 'active',
+      current_position: 'Backend vertical slice is running.',
+      next_milestone: 'Wire the cockpit.',
+      blockers: [],
+      active_documents: ['specs/workspace-memory-v1/plan.md'],
+      recent_records: [],
+      handoff: null,
+    },
+    validation: { valid: true, issues: [] },
+    history: [],
+  });
+  fetchWorkspaceSetup.mockResolvedValue({
+    configured: true,
+    run: { status: 'succeeded', command: 'make setup', exit_code: 0 },
+    log: 'setup complete\n',
+    truncated: false,
+  });
+  createWorkspaceCheckpoint.mockResolvedValue({
+    record_id: 'checkpoint-1',
+    path: 'history/checkpoint-1.md',
+    updated_at: '2026-07-20T10:05:00Z',
+  });
+  retryWorkspaceSetup.mockResolvedValue(undefined);
+  initializeWorkspaceMemory.mockResolvedValue({ workspace_id: 'workspace-1' });
 });
 afterEach(cleanup);
 
@@ -93,6 +139,32 @@ test('a /chat/<id> deep link opens that chat pane on load and cleans the url', a
 
   await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d'));
   expect(window.location.pathname).toBe('/');
+});
+
+test('restoring a layout reattaches only live sessions without launching an agent', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      {
+        kind: 'terminal',
+        id: 'chat-1a2b3c4d',
+        title: 'claude · chat-1a2b3c4d',
+        session: 'chat-1a2b3c4d',
+      },
+      {
+        kind: 'terminal',
+        id: 'chat-stale',
+        title: 'codex · chat-stale',
+        session: 'chat-stale',
+      },
+    ]),
+  );
+
+  render(<App />);
+
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d'));
+  expect(screen.queryByText('chat-stale')).toBeNull();
+  expect(launchChat).not.toHaveBeenCalled();
 });
 
 test('a deep link to an unknown chat id opens nothing and does not crash', async () => {
@@ -239,6 +311,147 @@ test('creating a workspace calls createWorkspace', async () => {
     'Build project onboarding',
     'Add local and GitHub projects.',
   );
+});
+
+test('adding a local project registers it and refreshes the tree', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
+  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'payments' } });
+  fireEvent.change(screen.getByLabelText('local repository'), {
+    target: { value: '/Users/davis/code/payments' },
+  });
+  fireEvent.change(screen.getByLabelText('worktree root'), {
+    target: { value: '/Users/davis/workspaces/payments' },
+  });
+  fireEvent.change(screen.getByLabelText('setup command'), {
+    target: { value: 'make setup' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add local project' }));
+
+  expect(addProject).toHaveBeenCalledWith({
+    name: 'payments',
+    source: { kind: 'local', path: '/Users/davis/code/payments' },
+    worktree_root: '/Users/davis/workspaces/payments',
+    setup_cmd: 'make setup',
+    single_instance: true,
+  });
+  await waitFor(() => expect(fetchTree).toHaveBeenCalledTimes(2));
+});
+
+test('adding a GitHub project clones into an explicit destination', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clone from GitHub' }));
+  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'warehouse' } });
+  fireEvent.change(screen.getByLabelText('GitHub repository'), {
+    target: { value: 'davis-cohen-3/warehouse' },
+  });
+  fireEvent.change(screen.getByLabelText('clone destination'), {
+    target: { value: '/Users/davis/code/warehouse' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Clone and add project' }));
+
+  expect(addProject).toHaveBeenCalledWith({
+    name: 'warehouse',
+    source: {
+      kind: 'github',
+      repository: 'davis-cohen-3/warehouse',
+      destination: '/Users/davis/code/warehouse',
+    },
+    single_instance: true,
+  });
+});
+
+test('opening a workspace loads its memory and authoritative setup state', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+
+  expect(fetchWorkspaceMemory).toHaveBeenCalledWith('depot', 'main');
+  expect(fetchWorkspaceSetup).toHaveBeenCalledWith('depot', 'main');
+  expect(await screen.findByText('Ready to dogfood Depot.')).toBeTruthy();
+  expect(screen.getByText('setup succeeded')).toBeTruthy();
+});
+
+test('writing a checkpoint uses the loaded memory version and reloads orientation', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+  await screen.findByText('Ready to dogfood Depot.');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Write checkpoint' }));
+  fireEvent.change(screen.getByLabelText('progress'), {
+    target: { value: 'The cockpit reads real memory.' },
+  });
+  fireEvent.change(screen.getByLabelText('current position'), {
+    target: { value: 'Workspace overview is wired.' },
+  });
+  fireEvent.change(screen.getByLabelText('next milestone'), {
+    target: { value: 'Finish pane composition.' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save checkpoint' }));
+
+  expect(createWorkspaceCheckpoint).toHaveBeenCalledWith('depot', 'main', {
+    expected_updated_at: '2026-07-20T10:00:00Z',
+    progress: 'The cockpit reads real memory.',
+    current_position: 'Workspace overview is wired.',
+    next_milestone: 'Finish pane composition.',
+  });
+  await waitFor(() => expect(fetchWorkspaceMemory).toHaveBeenCalledTimes(2));
+});
+
+test('failed setup can be retried and reloads its persisted state', async () => {
+  fetchWorkspaceSetup.mockResolvedValueOnce({
+    configured: true,
+    run: { status: 'failed', command: 'make setup', exit_code: 2 },
+    log: 'setup failed\n',
+    truncated: false,
+  });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+  await screen.findByText('setup failed', { selector: '.setup-status' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry setup' }));
+
+  expect(retryWorkspaceSetup).toHaveBeenCalledWith('depot', 'main');
+  await waitFor(() => expect(fetchWorkspaceSetup).toHaveBeenCalledTimes(2));
+});
+
+test('an existing worktree without memory can be initialized explicitly', async () => {
+  fetchTree.mockResolvedValue({
+    ...tree,
+    projects: [
+      {
+        ...tree.projects[0]!,
+        workspaces: [{ ...tree.projects[0]!.workspaces[0]!, memory_initialized: false }],
+      },
+    ],
+  });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+  fireEvent.change(await screen.findByLabelText('workspace memory title'), {
+    target: { value: 'Investigate checkout' },
+  });
+  fireEvent.change(screen.getByLabelText('workspace objective'), {
+    target: { value: 'Find the duplicate charge race.' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Initialize workspace memory' }));
+
+  expect(initializeWorkspaceMemory).toHaveBeenCalledWith(
+    'depot',
+    'main',
+    'Investigate checkout',
+    'Find the duplicate charge race.',
+  );
+  await waitFor(() => expect(fetchWorkspaceMemory).toHaveBeenCalledTimes(1));
 });
 
 test('starting a dev server opens its pane', async () => {
