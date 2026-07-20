@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ChatNode, Tree as TreeData, WorkspaceNode } from '../api.ts';
+import { LaunchForm } from './LaunchForm.tsx';
 
 interface TreeProps {
   tree: TreeData;
@@ -54,47 +55,6 @@ function ChatRow({
         ✕
       </button>
     </li>
-  );
-}
-
-function LaunchForm({
-  profiles,
-  onSubmit,
-  onCancel,
-}: {
-  profiles: string[];
-  onSubmit: (profile: string, prompt: string) => void;
-  onCancel: () => void;
-}) {
-  const [profile, setProfile] = useState(profiles[0] ?? '');
-  const [prompt, setPrompt] = useState('');
-  return (
-    <div className="launch-form">
-      <label>
-        profile
-        <select value={profile} onChange={(event) => setProfile(event.target.value)}>
-          {profiles.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        prompt
-        <textarea
-          value={prompt}
-          placeholder="optional initial prompt"
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-      </label>
-      <div className="launch-actions">
-        <button onClick={() => onSubmit(profile, prompt)} disabled={!profile}>
-          launch
-        </button>
-        <button onClick={onCancel}>cancel</button>
-      </div>
-    </div>
   );
 }
 
@@ -346,6 +306,7 @@ function WorkspaceRow({
       {launching ? (
         <LaunchForm
           profiles={tree.profiles}
+          profileStatuses={tree.profile_statuses}
           onSubmit={(profile, prompt) => {
             setLaunching(false);
             onLaunch(project, workspace.name, profile, prompt);

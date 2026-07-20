@@ -130,6 +130,44 @@ test('new-chat form submits project, workspace, profile, and prompt', () => {
   expect(onLaunch).toHaveBeenCalledWith('depot', 'main', 'codex', 'fix the bug');
 });
 
+test('new-chat form shows provider readiness and disables unavailable profiles', () => {
+  const tree: TreeData = {
+    ...fixture,
+    profile_statuses: [
+      {
+        name: 'claude',
+        provider: 'claude',
+        agent: true,
+        available: true,
+        executable: '/usr/local/bin/claude',
+        source: 'path',
+        error: null,
+      },
+      {
+        name: 'codex',
+        provider: 'codex',
+        agent: true,
+        available: false,
+        executable: null,
+        source: null,
+        error: 'Codex executable was not found',
+      },
+    ],
+  };
+
+  render(<Tree tree={tree} openSessions={new Set()} {...defaults} />);
+
+  fireEvent.click(screen.getByTitle('new chat in main'));
+
+  expect(screen.getByRole('option', { name: 'claude · ready' }).hasAttribute('disabled')).toBe(
+    false,
+  );
+  expect(screen.getByRole('option', { name: 'codex · unavailable' }).hasAttribute('disabled')).toBe(
+    true,
+  );
+  expect(screen.getByRole('status').textContent).toContain('Codex executable was not found');
+});
+
 test('missing workspaces get no new-chat control', () => {
   render(<Tree tree={fixture} openSessions={new Set()} {...defaults} />);
 

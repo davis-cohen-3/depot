@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import type {
+  ChatNode,
+  ProfileStatus,
   WorkspaceCheckpointInput,
   WorkspaceMemoryProjection,
   WorkspaceSetupProjection,
 } from '../api.ts';
+import { LaunchForm } from './LaunchForm.tsx';
 
 interface WorkspaceOverviewProps {
   project: string;
@@ -12,6 +15,12 @@ interface WorkspaceOverviewProps {
   setup: WorkspaceSetupProjection | null;
   memoryInitialized: boolean;
   loading: boolean;
+  chats: ChatNode[];
+  profiles: string[];
+  profileStatuses?: ProfileStatus[];
+  openSessions: ReadonlySet<string>;
+  onOpenChat: (session: string, title: string) => void;
+  onLaunch: (profile: string, prompt: string) => void;
   onCheckpoint: (input: WorkspaceCheckpointInput) => void;
   onRetrySetup: () => void;
   onInitialize: (title: string, objective: string) => void;
@@ -24,6 +33,12 @@ export function WorkspaceOverview({
   setup,
   memoryInitialized,
   loading,
+  chats,
+  profiles,
+  profileStatuses,
+  openSessions,
+  onOpenChat,
+  onLaunch,
   onCheckpoint,
   onRetrySetup,
   onInitialize,
@@ -34,6 +49,7 @@ export function WorkspaceOverview({
   const [nextMilestone, setNextMilestone] = useState('');
   const [memoryTitle, setMemoryTitle] = useState('');
   const [memoryObjective, setMemoryObjective] = useState('');
+  const [launching, setLaunching] = useState(false);
   if (loading) return <main className="workspace-overview loading">Loading workspace…</main>;
   if (!memoryInitialized) {
     return (
@@ -105,6 +121,64 @@ export function WorkspaceOverview({
           </button>
         </div>
       </header>
+
+      <section className="workspace-sessions" aria-labelledby="workspace-chats-heading">
+        <div className="workspace-sessions-heading">
+          <div>
+            <span className="eyebrow">Native sessions</span>
+            <h3 id="workspace-chats-heading">Chats</h3>
+          </div>
+          <button
+            className="primary-button"
+            aria-label={`Start new chat in ${workspace}`}
+            onClick={() => setLaunching(true)}
+          >
+            New chat
+          </button>
+        </div>
+
+        {launching ? (
+          <LaunchForm
+            profiles={profiles}
+            profileStatuses={profileStatuses}
+            onSubmit={(profile, prompt) => {
+              setLaunching(false);
+              onLaunch(profile, prompt);
+            }}
+            onCancel={() => setLaunching(false)}
+          />
+        ) : null}
+
+        {chats.length > 0 ? (
+          <div className="workspace-chat-list">
+            {chats.map((chat) => {
+              const provider = chat.profile || 'shell';
+              const open = openSessions.has(chat.tmux_session);
+              return (
+                <button
+                  key={chat.id}
+                  className={`workspace-chat${open ? ' open' : ''}${chat.live ? '' : ' dead'}`}
+                  aria-label={`Open ${provider} chat ${chat.tmux_session}`}
+                  onClick={() =>
+                    onOpenChat(chat.tmux_session, `${provider} · ${chat.tmux_session}`)
+                  }
+                >
+                  <span className="state-dot" data-state={chat.state} />
+                  <span className="workspace-chat-identity">
+                    <strong>{provider}</strong>
+                    <span>{chat.tmux_session}</span>
+                  </span>
+                  <span className="workspace-chat-state">
+                    {open ? 'open' : chat.live ? chat.state : 'ended'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="workspace-empty-state">No chats yet. Start one when you are ready.</p>
+        )}
+      </section>
 
       {checkpointing ? (
         <section className="checkpoint-form" aria-label="Write checkpoint">

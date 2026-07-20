@@ -133,6 +133,38 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+test('the default view is an operational dashboard backed by the tree projection', async () => {
+  render(<App />);
+
+  expect(await screen.findByRole('heading', { name: 'Projects & workspaces' })).toBeTruthy();
+  expect(screen.getByText('1 project · 1 workspace · 1 live chat')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'View depot/main workspace' })).toBeTruthy();
+  expect(screen.getByText('memory ready')).toBeTruthy();
+});
+
+test('a dashboard workspace row opens the authoritative workspace projection', async () => {
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'View depot/main workspace' }));
+
+  expect(fetchWorkspaceMemory).toHaveBeenCalledWith('depot', 'main');
+  expect(fetchWorkspaceSetup).toHaveBeenCalledWith('depot', 'main');
+  expect(await screen.findByText('Ready to dogfood Depot.')).toBeTruthy();
+});
+
+test('phone navigation moves from dashboard to workspace and back one level', async () => {
+  const { container } = render(<App />);
+  const shell = () => container.querySelector('.shell');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'View depot/main workspace' }));
+  await screen.findByText('Ready to dogfood Depot.');
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('workspace');
+
+  fireEvent.click(screen.getByTitle('back to dashboard'));
+  expect(shell()?.getAttribute('data-mobile-view')).toBe('tree');
+  expect(screen.getByRole('heading', { name: 'Projects & workspaces' })).toBeTruthy();
+});
+
 test('a /chat/<id> deep link opens that chat pane on load and cleans the url', async () => {
   window.history.pushState({}, '', '/chat/uuid-1');
   render(<App />);
@@ -376,6 +408,32 @@ test('opening a workspace loads its memory and authoritative setup state', async
   expect(fetchWorkspaceSetup).toHaveBeenCalledWith('depot', 'main');
   expect(await screen.findByText('Ready to dogfood Depot.')).toBeTruthy();
   expect(screen.getByText('setup succeeded')).toBeTruthy();
+});
+
+test('an existing chat can be opened from the workspace without launching a provider', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Open claude chat chat-1a2b3c4d' }));
+
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d'));
+  expect(launchChat).not.toHaveBeenCalled();
+});
+
+test('a new provider chat starts only after explicit submission from the workspace', async () => {
+  launchChat.mockResolvedValue({ ...chat, id: 'uuid-2', tmux_session: 'chat-new' });
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Start new chat in main' }));
+  expect(launchChat).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('prompt'), { target: { value: 'continue the work' } });
+  fireEvent.click(screen.getByRole('button', { name: 'launch' }));
+
+  expect(launchChat).toHaveBeenCalledWith('depot', 'main', 'claude', 'continue the work');
+  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-new'));
 });
 
 test('writing a checkpoint uses the loaded memory version and reloads orientation', async () => {
