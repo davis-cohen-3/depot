@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ChatNode, Tree as TreeData } from './api.ts';
+import { reportDepotUpdateReady, resetDepotUpdateReady } from './pwa.ts';
 
 const launchChat = vi.fn();
 const closeChat = vi.fn();
@@ -131,7 +132,11 @@ beforeEach(() => {
   retryWorkspaceSetup.mockResolvedValue(undefined);
   initializeWorkspaceMemory.mockResolvedValue({ workspace_id: 'workspace-1' });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetDepotUpdateReady();
+  vi.unstubAllGlobals();
+});
 
 test('the default view is an operational dashboard backed by the tree projection', async () => {
   render(<App />);
@@ -140,6 +145,18 @@ test('the default view is an operational dashboard backed by the tree projection
   expect(screen.getByText('1 project · 1 workspace · 1 live chat')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'View depot/main workspace' })).toBeTruthy();
   expect(screen.getByText('memory ready')).toBeTruthy();
+});
+
+test('an available application build asks before reloading active terminal clients', async () => {
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Projects & workspaces' });
+
+  reportDepotUpdateReady();
+
+  expect((await screen.findByRole('status')).textContent).toContain(
+    'A newer Depot build is ready.',
+  );
+  expect(screen.getByRole('button', { name: 'Reload Depot' })).toBeTruthy();
 });
 
 test('a dashboard workspace row opens the authoritative workspace projection', async () => {
@@ -194,8 +211,32 @@ test('restoring a layout reattaches only live sessions without launching an agen
 
   render(<App />);
 
-  await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-1a2b3c4d'));
+  const showRestoredPane = await screen.findByRole('button', { name: 'Show 1 open pane' });
+  expect(screen.queryByTestId('pane')).toBeNull();
+  fireEvent.click(showRestoredPane);
+  expect((await screen.findByTestId('pane')).textContent).toBe('chat-1a2b3c4d');
   expect(screen.queryByText('chat-stale')).toBeNull();
+  expect(launchChat).not.toHaveBeenCalled();
+});
+
+test('a restored layout opens on the dashboard with panes available explicitly', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      {
+        kind: 'terminal',
+        id: 'chat-1a2b3c4d',
+        title: 'claude · chat-1a2b3c4d',
+        session: 'chat-1a2b3c4d',
+      },
+    ]),
+  );
+
+  render(<App />);
+
+  await waitFor(() => expect(screen.getByTitle('show panes')).toBeTruthy());
+  expect(screen.getByRole('heading', { name: 'Projects & workspaces' })).toBeTruthy();
+  expect(screen.queryByTestId('pane')).toBeNull();
   expect(launchChat).not.toHaveBeenCalled();
 });
 
@@ -244,10 +285,11 @@ test('the "show panes" button jumps back to an open pane from the tree', async (
 
   fireEvent.click(screen.getByText('chat-1a2b3c4d')); // open -> panes
   fireEvent.click(screen.getByTitle('back to tree')); // -> tree, pane still open
-  expect(screen.getByTestId('pane')).toBeTruthy();
+  expect(screen.queryByTestId('pane')).toBeNull();
 
   fireEvent.click(screen.getByTitle('show panes'));
   expect(shell()?.getAttribute('data-mobile-view')).toBe('panes');
+  expect(screen.getByTestId('pane')).toBeTruthy();
 });
 
 test('launching opens a pane for the returned session', async () => {
@@ -434,6 +476,25 @@ test('a new provider chat starts only after explicit submission from the workspa
 
   expect(launchChat).toHaveBeenCalledWith('depot', 'main', 'claude', 'continue the work');
   await waitFor(() => expect(screen.getByTestId('pane').textContent).toBe('chat-new'));
+});
+
+test('open panes survive navigation between the workspace and dashboard surfaces', async () => {
+  render(<App />);
+  await screen.findByText('chat-1a2b3c4d');
+  fireEvent.click(screen.getByRole('button', { name: 'Open workspace main' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open claude chat chat-1a2b3c4d' }));
+  await screen.findByTestId('pane');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Show workspace main' }));
+  expect(await screen.findByText('Ready to dogfood Depot.')).toBeTruthy();
+  expect(screen.queryByTestId('pane')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Show dashboard' }));
+  expect(screen.getByRole('heading', { name: 'Projects & workspaces' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Show 1 open pane' }));
+  expect(await screen.findByTestId('pane')).toBeTruthy();
+  expect(launchChat).not.toHaveBeenCalled();
 });
 
 test('writing a checkpoint uses the loaded memory version and reloads orientation', async () => {

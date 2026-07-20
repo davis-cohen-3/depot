@@ -950,6 +950,22 @@ def test_webmanifest_served_with_manifest_content_type(tmp_path: Path) -> None:
     assert response.headers["content-type"].startswith("application/manifest+json")
 
 
+def test_pwa_entrypoints_must_revalidate_between_builds(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>depot shell</html>")
+    (dist / "sw.js").write_text("self.skipWaiting()")
+    env = make_env(state_dir=tmp_path)
+    client = TestClient(create_app(env, web_dist=dist), base_url=f"http://localhost:{env.port}")
+
+    shell = client.get("/")
+    worker = client.get("/sw.js")
+
+    assert shell.headers["cache-control"] == "no-cache, no-store, must-revalidate"
+    assert worker.headers["cache-control"] == "no-cache, no-store, must-revalidate"
+    assert worker.headers["service-worker-allowed"] == "/"
+
+
 # --- task 07: workspace lifecycle + PR parity -----------------------------
 
 

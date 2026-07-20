@@ -995,13 +995,29 @@ def create_app(
 
     if dist.is_dir():
         index_html = dist / "index.html"
+        no_cache = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+
+        @app.get("/", include_in_schema=False)
+        @app.get("/index.html", include_in_schema=False)
+        def web_shell() -> FileResponse:
+            return FileResponse(index_html, headers=no_cache)
+
+        worker = dist / "sw.js"
+        if worker.is_file():
+
+            @app.get("/sw.js", include_in_schema=False)
+            def service_worker() -> FileResponse:
+                return FileResponse(
+                    worker,
+                    headers={**no_cache, "Service-Worker-Allowed": "/"},
+                )
 
         # SPA fallback for the ntfy deep link (06 pushes https://{ts_host}/chat/{id}). StaticFiles
         # has no fallback, so a cold navigation to /chat/<id> would 404 — serve the shell and let
         # the app read the path. Returns a constant file, so chat_id never touches the filesystem.
         @app.get("/chat/{chat_id}")
         def chat_deeplink(chat_id: str) -> FileResponse:
-            return FileResponse(index_html)
+            return FileResponse(index_html, headers=no_cache)
 
         # Mounted last so /api and /ws routes always win.
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")

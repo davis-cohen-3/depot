@@ -11,8 +11,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate', // rebuilt shell activates on next load; never a stale shell
-      injectRegister: 'auto',
+      registerType: 'autoUpdate', // activate rebuilt shells; the app still asks before reloading
+      injectRegister: false, // custom registration forces a cache-bypassing update check
       devOptions: { enabled: false }, // no SW during `vite dev` — keep the /api,/ws proxy clean
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -36,6 +36,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // The custom registrar owns when to tell the user. Once an update is found, activate it
+        // immediately so the explicit reload button can move to the new shell in one step.
+        skipWaiting: true,
+        clientsClaim: true,
         // Shell-only precache. The daemon is the network: navigations fall back to the cached
         // shell, but /api and /ws are never cached (a cached WS-typing surface would be wrong).
         globPatterns: ['**/*.{js,css,html}'],

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   addProject,
   archiveWorkspace,
@@ -32,6 +32,7 @@ import { PaneGrid } from './components/PaneGrid.tsx';
 import { useEvents, type DaemonEvent } from './useEvents.ts';
 import { restorePanes, usePanes, type Pane } from './usePanes.ts';
 import { chatIdFromPath } from './deeplink.ts';
+import { isDepotUpdateReady, subscribeDepotUpdates } from './pwa.ts';
 
 export function App() {
   const [tree, setTree] = useState<TreeData | null>(null);
@@ -47,6 +48,11 @@ export function App() {
   const [workspaceMemory, setWorkspaceMemory] = useState<WorkspaceMemoryProjection | null>(null);
   const [workspaceSetup, setWorkspaceSetup] = useState<WorkspaceSetupProjection | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const updateReady = useSyncExternalStore(
+    subscribeDepotUpdates,
+    isDepotUpdateReady,
+    isDepotUpdateReady,
+  );
   const layoutHydrated = useRef(false);
   const prFetched = useRef<Set<string>>(new Set());
   const { panes, toggle, open, close, replace } = usePanes();
@@ -55,6 +61,7 @@ export function App() {
   const [mobileView, setMobileView] = useState<'tree' | 'navigator' | 'workspace' | 'panes'>(
     'tree',
   );
+  const [mainSurface, setMainSurface] = useState<'dashboard' | 'workspace' | 'panes'>('dashboard');
 
   // Navigate to the pane view only when a toggle OPENS a pane — closing one from the tree must
   // leave the user on the tree, not on an empty panes screen.
@@ -62,7 +69,10 @@ export function App() {
     (pane: Pane) => {
       const willClose = panes.some((existing) => existing.id === pane.id);
       toggle(pane);
-      if (!willClose) setMobileView('panes');
+      if (!willClose) {
+        setMainSurface('panes');
+        setMobileView('panes');
+      }
     },
     [panes, toggle],
   );
@@ -77,6 +87,7 @@ export function App() {
   const openTerminal = useCallback(
     (session: string, title: string) => {
       open({ kind: 'terminal', id: session, title, session });
+      setMainSurface('panes');
       setMobileView('panes');
     },
     [open],
@@ -149,9 +160,12 @@ export function App() {
           .map((workspace) => `${project.name}/${workspace.name}`),
       ),
     );
-    replace(
-      restorePanes(window.localStorage.getItem('depot.panes.v1'), liveSessions, liveWorkspaces),
+    const restored = restorePanes(
+      window.localStorage.getItem('depot.panes.v1'),
+      liveSessions,
+      liveWorkspaces,
     );
+    replace(restored);
     layoutHydrated.current = true;
   }, [replace, tree]);
 
@@ -260,6 +274,7 @@ export function App() {
   const handleSelectWorkspace = useCallback(
     (project: string, workspace: string, memoryInitialized: boolean) => {
       setSelectedWorkspace({ project, workspace, memoryInitialized });
+      setMainSurface('workspace');
       setMobileView('workspace');
       setWorkspaceMemory(null);
       setWorkspaceSetup(null);
@@ -439,7 +454,14 @@ export function App() {
         .find((project) => project.name === selectedWorkspace.project)
         ?.workspaces.find((workspace) => workspace.name === selectedWorkspace.workspace) ?? null)
     : null;
-
+  const activeSurface =
+    mainSurface === 'panes' && panes.length === 0
+      ? selectedWorkspace
+        ? 'workspace'
+        : 'dashboard'
+      : mainSurface === 'workspace' && !selectedWorkspace
+        ? 'dashboard'
+        : mainSurface;
   return (
     <div className="shell" data-mobile-view={mobileView}>
       <div className="mobile-bar">
@@ -448,7 +470,10 @@ export function App() {
           <button
             className="mobile-nav"
             title={selectedWorkspace ? 'back to workspace' : 'back to tree'}
-            onClick={() => setMobileView(selectedWorkspace ? 'workspace' : 'tree')}
+            onClick={() => {
+              setMainSurface(selectedWorkspace ? 'workspace' : 'dashboard');
+              setMobileView(selectedWorkspace ? 'workspace' : 'tree');
+            }}
           >
             ‹ {selectedWorkspace ? 'workspace' : 'tree'}
           </button>
@@ -459,6 +484,7 @@ export function App() {
               title="back to dashboard"
               onClick={() => {
                 setSelectedWorkspace(null);
+                setMainSurface('dashboard');
                 setMobileView('tree');
               }}
             >
@@ -469,7 +495,13 @@ export function App() {
             </button>
           </div>
         ) : mobileView === 'navigator' ? (
-          <button className="mobile-nav" onClick={() => setMobileView('tree')}>
+          <button
+            className="mobile-nav"
+            onClick={() => {
+              setMainSurface('dashboard');
+              setMobileView('tree');
+            }}
+          >
             ‹ dashboard
           </button>
         ) : panes.length > 0 ? (
@@ -480,7 +512,10 @@ export function App() {
             <button
               className="mobile-nav"
               title="show panes"
-              onClick={() => setMobileView('panes')}
+              onClick={() => {
+                setMainSurface('panes');
+                setMobileView('panes');
+              }}
             >
               panes ({panes.length}) ›
             </button>
@@ -491,6 +526,12 @@ export function App() {
           </button>
         )}
       </div>
+      {updateReady ? (
+        <div className="update-banner" role="status">
+          <span>A newer Depot build is ready.</span>
+          <button onClick={() => window.location.reload()}>Reload Depot</button>
+        </div>
+      ) : null}
       <aside className="sidebar">
         <div className="sidebar-heading">
           <h1 className="brand">depot</h1>
@@ -526,40 +567,81 @@ export function App() {
           <p className="loading">loading…</p>
         )}
       </aside>
-      {panes.length > 0 ? (
-        <PaneGrid panes={panes} onClose={close} />
-      ) : selectedWorkspace ? (
-        <WorkspaceOverview
-          project={selectedWorkspace.project}
-          workspace={selectedWorkspace.workspace}
-          memory={workspaceMemory}
-          setup={workspaceSetup}
-          memoryInitialized={selectedWorkspace.memoryInitialized}
-          loading={workspaceLoading}
-          chats={selectedWorkspaceNode?.chats ?? []}
-          profiles={tree?.profiles ?? []}
-          profileStatuses={tree?.profile_statuses}
-          openSessions={openSessions}
-          onOpenChat={toggleTerminal}
-          onLaunch={(profile, prompt) =>
-            handleLaunch(selectedWorkspace.project, selectedWorkspace.workspace, profile, prompt)
-          }
-          onCheckpoint={handleCheckpoint}
-          onRetrySetup={handleRetrySetup}
-          onInitialize={handleInitializeMemory}
-        />
-      ) : tree ? (
-        <Dashboard
-          tree={tree}
-          onSelectWorkspace={handleSelectWorkspace}
-          onAddProject={() => {
-            setAddingProject(true);
-            setMobileView('navigator');
-          }}
-        />
-      ) : (
-        <main className="dashboard loading">Loading Depot…</main>
-      )}
+      <div className="content-stage">
+        <nav className="cockpit-nav" aria-label="View switcher">
+          <button
+            className={activeSurface === 'dashboard' ? 'active' : ''}
+            aria-label="Show dashboard"
+            aria-pressed={activeSurface === 'dashboard'}
+            onClick={() => {
+              setMainSurface('dashboard');
+              setMobileView('tree');
+            }}
+          >
+            Dashboard
+          </button>
+          {selectedWorkspace ? (
+            <button
+              className={activeSurface === 'workspace' ? 'active' : ''}
+              aria-label={`Show workspace ${selectedWorkspace.workspace}`}
+              aria-pressed={activeSurface === 'workspace'}
+              onClick={() => {
+                setMainSurface('workspace');
+                setMobileView('workspace');
+              }}
+            >
+              {selectedWorkspace.workspace}
+            </button>
+          ) : null}
+          {panes.length > 0 ? (
+            <button
+              className={activeSurface === 'panes' ? 'active' : ''}
+              aria-label={`Show ${panes.length} open ${panes.length === 1 ? 'pane' : 'panes'}`}
+              aria-pressed={activeSurface === 'panes'}
+              onClick={() => {
+                setMainSurface('panes');
+                setMobileView('panes');
+              }}
+            >
+              Panes <span>{panes.length}</span>
+            </button>
+          ) : null}
+        </nav>
+        {activeSurface === 'panes' ? (
+          <PaneGrid panes={panes} onClose={close} />
+        ) : activeSurface === 'workspace' && selectedWorkspace ? (
+          <WorkspaceOverview
+            project={selectedWorkspace.project}
+            workspace={selectedWorkspace.workspace}
+            memory={workspaceMemory}
+            setup={workspaceSetup}
+            memoryInitialized={selectedWorkspace.memoryInitialized}
+            loading={workspaceLoading}
+            chats={selectedWorkspaceNode?.chats ?? []}
+            profiles={tree?.profiles ?? []}
+            profileStatuses={tree?.profile_statuses}
+            openSessions={openSessions}
+            onOpenChat={toggleTerminal}
+            onLaunch={(profile, prompt) =>
+              handleLaunch(selectedWorkspace.project, selectedWorkspace.workspace, profile, prompt)
+            }
+            onCheckpoint={handleCheckpoint}
+            onRetrySetup={handleRetrySetup}
+            onInitialize={handleInitializeMemory}
+          />
+        ) : tree ? (
+          <Dashboard
+            tree={tree}
+            onSelectWorkspace={handleSelectWorkspace}
+            onAddProject={() => {
+              setAddingProject(true);
+              setMobileView('navigator');
+            }}
+          />
+        ) : (
+          <main className="dashboard loading">Loading Depot…</main>
+        )}
+      </div>
     </div>
   );
 }
