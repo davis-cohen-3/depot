@@ -1037,9 +1037,12 @@ def _viewable(socket: str, target: str) -> bool:
 
 
 async def _pump_events(queue: asyncio.Queue[str], ws: WebSocket) -> None:
-    with suppress(Exception):
+    try:
         while True:
             await ws.send_text(await queue.get())
+    except Exception as exc:  # client gone mid-send is routine; log the rest
+        if not isinstance(exc, (WebSocketDisconnect, RuntimeError)):
+            logging.getLogger(__name__).warning("event pump_events failed: %r", exc)
 
 
 async def _arm_destroy_unattached(socket: str, viewer: str, bridge: PtyBridge) -> bool:

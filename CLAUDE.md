@@ -17,15 +17,19 @@ Davis's projects (replaces conductor.build). Currently a single-pane Textual TUI
 > `servers.py` / `pr_status.py` survive into the daemon and are safe to extend.
 
 ## Stack
-Python 3.12 (`.python-version`) · uv (package manager + lockfile) · Textual (TUI framework,
-being retired) · pyyaml (config parsing). No typecheck tool configured yet. No frontend tooling
-yet — `web/` (React/Vite/TypeScript) arrives with agent-dashboard task 04.
+Python 3.12 (`.python-version`) · uv (package manager + lockfile) · FastAPI + tmux (the daemon) ·
+Textual (legacy TUI, frozen) · pyyaml (config parsing). No typecheck tool configured yet.
+Frontend: `web/` (React/Vite/TypeScript PWA) is built and shipping — agent-dashboard task 04
+extends it, it is no longer "yet to arrive".
 
 ## Structure map
 - `src/depot/config.py` — project registry, loaded from `~/.config/depot/projects.yaml`
 - `src/depot/worktrees.py` — git worktree discovery/create/remove
-- `src/depot/servers.py` — dev-server lifecycle (asyncio subprocess; being retired for tmux
-  sessions, see agent-dashboard task 08)
+- `src/depot/servers.py` — dev-server lifecycle (asyncio subprocess; still live, slated for
+  retirement in favor of tmux sessions per agent-dashboard task 08, not yet removed)
+- `src/depot/daemon/` — the FastAPI daemon (HTTP + WebSocket) driving the web cockpit over tmux;
+  `app.py` is the endpoint surface, `store.py` the SQLite manifest, `tmux.py` the subprocess wrapper
+- `web/` — React/Vite/TypeScript PWA cockpit (built, shipping; served by / talks to the daemon)
 - `src/depot/ports.py` — deterministic `DEPOT_PORT` allocation per (project, worktree)
 - `src/depot/pr_status.py` — `gh pr view` status, non-blocking
 - `src/depot/screens/` — Textual UI (FROZEN — see transition note above)
