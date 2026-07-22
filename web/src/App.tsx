@@ -165,7 +165,9 @@ export function App() {
       liveSessions,
       liveWorkspaces,
     );
-    replace(restored);
+    // Only reinstate a saved layout; a bare replace([]) would wipe a pane the user opened while
+    // this effect was still pending (its flush can land after the click), the intermittent flake.
+    if (restored.length > 0) replace(restored);
     layoutHydrated.current = true;
   }, [replace, tree]);
 
