@@ -284,6 +284,28 @@ def test_pipe_pane_streams_output_to_log(socket: str, tmp_path: Path) -> None:
     assert "streamed-marker" in log.read_text(errors="replace")
 
 
+def test_pipe_pane_streams_to_log_path_with_spaces(socket: str, tmp_path: Path) -> None:
+    # tmux runs the pipe-pane arg through `sh -c`; an unquoted path with a space would split
+    # into `cat >> /a/b dir/s.log` and stream nothing. Proves the shlex.quote guard holds.
+    tmux.ensure_server(socket)
+    log_dir = tmp_path / "log dir"
+    log_dir.mkdir()
+    log = log_dir / "s.log"
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "chat-c"], check=True)
+
+    tmux.pipe_pane(socket, "chat-c", str(log))
+    subprocess.run(
+        ["tmux", "-L", socket, "send-keys", "-t", "chat-c", "echo spaced-marker", "Enter"],
+        check=True,
+    )
+    for _ in range(100):
+        if log.exists() and "spaced-marker" in log.read_text(errors="replace"):
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    assert "spaced-marker" in log.read_text(errors="replace")
+
+
 def test_dev_session_name_follows_the_canonical_convention() -> None:
     assert tmux.dev_session_name("depot", "feat-x") == "dev-depot--feat-x"
 

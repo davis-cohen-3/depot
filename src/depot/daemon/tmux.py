@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass
@@ -73,8 +74,9 @@ def capture_pane(socket: str, session: str) -> str:
 
 def pipe_pane(socket: str, session: str, log_path: str) -> None:
     # -o: toggle so a repeat call is idempotent-ish, but we only start it once per session.
-    # The shell command appends; the daemon owns the log file's lifecycle.
-    _run(socket, "pipe-pane", "-o", "-t", session, f"cat >> {log_path}")
+    # The shell command appends; the daemon owns the log file's lifecycle. tmux runs this arg
+    # through `sh -c`, so quote the path — a state dir with a space or metachar must not inject.
+    _run(socket, "pipe-pane", "-o", "-t", session, f"cat >> {shlex.quote(log_path)}")
 
 
 def server_alive(socket: str) -> bool:
