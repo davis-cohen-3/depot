@@ -9,8 +9,9 @@ worktree. Steps live in `make/gate.mk`; never hand-roll them.
 
 ## Backend suite (`tests/`)
 
-Plain pytest + pytest-asyncio. There is deliberately no `conftest.py` — fixtures are
-per-file and local to what they test. FastAPI routes are exercised through the app factory
+Plain pytest + pytest-asyncio. Fixtures are per-file and local to what they test; the only
+shared piece (`tests/conftest.py`) is a session-level guard that fails the run when a test
+leaves a live `depot-test-*` tmux server behind. FastAPI routes are exercised through the app factory
 (`create_app(env, …)`) with `httpx`/Starlette test transports; the CLI through `cli.run`
 with `io.StringIO` streams and an `environ` dict (see `tests/test_workspace_cli.py`,
 `tests/test_cli_dispatch.py`).

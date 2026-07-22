@@ -1409,17 +1409,20 @@ def test_failed_workspace_setup_can_be_retried(tmp_path: Path) -> None:
     )
     manifest.finish_setup_run("failed-run", status="failed", finished_at="t2", exit_code=1)
 
-    with TestClient(
-        create_app(env, projects_path=registry),
-        base_url=f"http://localhost:{env.port}",
-    ) as client:
-        response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            latest = Store(tmp_path / "depot.db").latest_setup_run(workspace.id)
-            if latest is not None and latest.status == "succeeded":
-                break
-            time.sleep(0.01)
+    try:
+        with TestClient(
+            create_app(env, projects_path=registry),
+            base_url=f"http://localhost:{env.port}",
+        ) as client:
+            response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                latest = Store(tmp_path / "depot.db").latest_setup_run(workspace.id)
+                if latest is not None and latest.status == "succeeded":
+                    break
+                time.sleep(0.01)
+    finally:
+        subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
     assert response.status_code == 202
     assert latest.id != "failed-run"
@@ -1449,11 +1452,14 @@ def test_workspace_setup_retry_rejects_conflicting_identity(tmp_path: Path) -> N
         initialized_at=None,
     )
 
-    with TestClient(
-        create_app(env, projects_path=registry),
-        base_url=f"http://localhost:{env.port}",
-    ) as client:
-        response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
+    try:
+        with TestClient(
+            create_app(env, projects_path=registry),
+            base_url=f"http://localhost:{env.port}",
+        ) as client:
+            response = post_json(client, "/api/workspaces/testproj/main/setup/retry")
+    finally:
+        subprocess.run(["tmux", "-L", env.socket, "kill-server"], capture_output=True)
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "workspace_identity_not_ready"
