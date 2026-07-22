@@ -1,20 +1,80 @@
 """Every module imports cleanly — catches syntax errors and broken deps."""
 
-from depot import app, config, ports, pr_status, servers, worktrees
-from depot.screens import confirm, dashboard, logs, new_worktree
+from depot import (
+    cli,
+    config,
+    doctor,
+    install,
+    ports,
+    pr_status,
+    project_registry,
+    providers,
+    worktrees,
+)
+from depot.daemon import (
+    app,
+    artifacts,
+    bridge,
+    classify,
+    confine,
+    dev_servers,
+    diff,
+    env,
+    events,
+    launch,
+    middleware,
+    monitor,
+    notify,
+    reconcile,
+    store,
+    tmux,
+)
+from depot.workspace import (
+    codec,
+    errors,
+    identity,
+    models,
+    paths,
+    service,
+    transactions,
+    validate,
+)
 
 
 def test_modules_import() -> None:
     for module in (
-        app,
+        cli,
         config,
+        doctor,
+        install,
         ports,
         pr_status,
-        servers,
+        project_registry,
+        providers,
         worktrees,
-        confirm,
-        dashboard,
-        logs,
-        new_worktree,
+        app,
+        artifacts,
+        bridge,
+        classify,
+        confine,
+        dev_servers,
+        diff,
+        env,
+        events,
+        launch,
+        middleware,
+        monitor,
+        notify,
+        reconcile,
+        store,
+        tmux,
+        codec,
+        errors,
+        identity,
+        models,
+        paths,
+        service,
+        transactions,
+        validate,
     ):
         assert module.__name__

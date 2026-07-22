@@ -127,7 +127,11 @@ def run(
     stderr: TextIO,
     installer=install_launch_agent,
 ) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    if not argv:
+        stdout.write(parser.format_help())
+        return 0
+    args = parser.parse_args(argv)
     if args.surface == "doctor":
         doctor_env = resolve_env(environ)
         report = inspect_installation(
