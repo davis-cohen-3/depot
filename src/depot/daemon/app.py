@@ -1113,8 +1113,8 @@ async def _stream_setup(
     run_id: str | None = None,
     setup_started: bool = False,
 ) -> None:
-    # Off-loop setup run driven ON the loop (servers.py idiom) so each line publishes as it
-    # arrives. Frames ride the lossy events bus — advisory; the worktree already exists on disk.
+    # Off-loop setup run driven ON the loop so each line publishes as it arrives.
+    # Frames ride the lossy events bus — advisory; the worktree already exists on disk.
     target = project.worktree_root / workspace
     name = project.name
     run_id = run_id or str(uuid.uuid4())

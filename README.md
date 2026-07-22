@@ -32,8 +32,8 @@ agent process; configure a coding-agent CLI that targets that endpoint.
 `~/.config/depot/projects.yaml` lists every project Depot knows about — repo path, worktree
 root, and the setup/dev/archive commands to run. See `config/projects.example.yaml`.
 
-`projects/<name>/{setup,run,archive}.sh` hold the actual scripts (ported from each project's old
-`conductor/` folder). Depot always invokes them with `cwd` set to the worktree, and exports
+`projects/<name>/{setup,run,archive}.sh` hold the actual scripts. Depot always invokes them
+with `cwd` set to the worktree, and exports
 `DEPOT_ROOT_PATH` (the canonical checkout) and `DEPOT_WORKSPACE_NAME` (the worktree name).
 Run and archive scripts also get `DEPOT_PORT` — a per-worktree port derived deterministically
 from the project and worktree names (43000–43999), so concurrent worktrees don't collide and

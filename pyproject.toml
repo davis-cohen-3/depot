@@ -1,7 +1,7 @@
 [project]
 name = "depot"
 version = "0.1.0"
-description = "Single-pane TUI cockpit for worktrees, dev servers, and agent sessions across projects"
+description = "Local-first web cockpit for git worktrees, agent terminals, and dev servers across projects"
 readme = "README.md"
 authors = [
     { name = "davis-cohen-3", email = "daviscohen090@gmail.com" }
@@ -10,7 +10,6 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.139.0",
     "pyyaml>=6.0.3",
-    "textual>=8.2.8",
     "uvicorn[standard]>=0.51.0",
 ]
 

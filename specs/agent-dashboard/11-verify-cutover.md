@@ -8,6 +8,12 @@ hotspots: [deletion]
 
 > Part of the [agent-dashboard epic](./README.md). **Depends on all prior tasks.** This task IS
 > the epic's Definition of Done.
+>
+> **2026-07-22 — the deletion half shipped early, by explicit approval,** in the repo cleanup:
+> `src/depot/app.py`, `src/depot/screens/`, and `src/depot/servers.py` are gone, the `depot`
+> console script routes entirely through the CLI (bare `depot` prints help), and `textual` is
+> out of pyproject + uv.lock (`grep -ri textual src/` is clean). Remaining scope here: the
+> parity walkthrough, conductor retirement, and epic close-out.
 
 ## Goal
 Prove daily-loop parity on real work, then delete the Textual TUI. After this task, Depot's web

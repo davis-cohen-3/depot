@@ -32,8 +32,8 @@ def test_example_registry_parses_profiles() -> None:
     assert "{prompt}" in profiles["claude"].launch
 
 
-def test_missing_registry_raises() -> None:
-    with pytest.raises(FileNotFoundError):
+def test_missing_registry_raises_pointing_at_the_tracked_example() -> None:
+    with pytest.raises(FileNotFoundError, match=r"see config/projects\.example\.yaml"):
         load_projects(Path("/nonexistent/projects.yaml"))
 
 

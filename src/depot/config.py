@@ -135,7 +135,7 @@ def load_projects(config_path: Path = DEFAULT_CONFIG_PATH) -> list[Project]:
     if not config_path.exists():
         raise FileNotFoundError(
             f"No project registry at {config_path}. "
-            f"Create it with a `projects:` map (see depot/config/projects.example.yaml)."
+            f"Create it with a `projects:` map (see config/projects.example.yaml)."
         )
     raw = yaml.safe_load(config_path.read_text()) or {}
     projects_raw = raw.get("projects", {})

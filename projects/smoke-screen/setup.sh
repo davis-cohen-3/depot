@@ -6,6 +6,7 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(pwd)"
 
 # Canonical .env source. Depot sets DEPOT_ROOT_PATH to the project's canonical checkout.
@@ -43,8 +44,8 @@ npm install
 
 echo ""
 echo "3. Installing local harness (skips if repo not harnessed)..."
-"$HOME/dev/depot/lib/install-harness.sh"
+"$SCRIPT_DIR/../../scripts/harness/install.sh"
 
 echo ""
 echo "=== Setup complete ==="
-echo "Run dev server from Depot (r on this worktree)."
+echo "Run the dev server from Depot."

@@ -1,12 +1,12 @@
 #!/bin/bash
-# install-harness.sh — copy the local-only agentic harness from the canonical
-# checkout ($DEPOT_ROOT_PATH) into a freshly-created worktree, so the harness
-# "travels" without ever being committed.
+# install.sh — copy the local-only agentic harness from the canonical checkout
+# ($DEPOT_ROOT_PATH) into a freshly-created worktree, so the harness "travels"
+# without ever being committed.
 #
 # The manifest of what travels is the marked block in the shared .git/info/exclude
-# (single source of truth). Ported from the Conductor-era .conductor/install-harness.local.sh
-# (CONDUCTOR_ROOT_PATH -> DEPOT_ROOT_PATH). Safe to call from every project's setup.sh:
-# it skips gracefully when a repo has no harness manifest (not every project is harnessed).
+# (single source of truth) — see README.md next to this script. Safe to call from
+# every project's setup.sh: it skips gracefully when a repo has no harness manifest
+# (not every project is harnessed).
 #
 # Pure POSIX-ish bash — no `mapfile` (absent in macOS /bin/bash 3.2).
 set -euo pipefail

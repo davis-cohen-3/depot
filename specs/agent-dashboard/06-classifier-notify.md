@@ -65,7 +65,8 @@ Per-CLI hook enrichment (named fast-follow); phone deep-link verification end-to
 
 ## Context pointers
 - Epic README: push-channel decision + content policy; ntfy topic = secret (env only).
-- `docs/roadmap/01-session-cockpit.md` §State signal — the carried, field-validated design.
+- `docs/roadmap/01-session-cockpit.md` §State signal (removed from the working tree — in git
+  history) — the carried, field-validated design.
 
 ## Verification
 Gate + live walkthrough: watch badges move through a real chat's lifecycle; kill the agent
