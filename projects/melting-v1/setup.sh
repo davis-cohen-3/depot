@@ -239,7 +239,7 @@ fi
 
 echo ""
 echo "7. Installing local harness (skips if repo not harnessed)..."
-"$HOME/dev/depot/lib/install-harness.sh"
+"$SCRIPT_DIR/../../scripts/harness/install.sh"
 
 echo ""
 echo "=== Setup Complete ==="

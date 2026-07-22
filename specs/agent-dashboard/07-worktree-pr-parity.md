@@ -130,7 +130,7 @@ sync `tree()` handler. PR ops on a `missing:true` workspace → 404.
    close that session's pane via `usePanes.close`**. Deps: #1–#4.
 
 ## Acceptance criteria
-- [ ] Creating a melting-v2 workspace runs `make setup` + `install-harness.sh` (harness travel
+- [ ] Creating a melting-v2 workspace runs `make setup` + `scripts/harness/install.sh` (harness travel
       proven — `.claude/` present in the new worktree) with output streamed to the UI; the POST
       returns as soon as the worktree exists on disk (not after setup).
 - [ ] Archive marks a workspace archived (dimmed + bottom-sorted, retained on disk, chats retained
@@ -160,7 +160,7 @@ for `trashed_at` rows) is a named fast-follow — v1 keeps them for the audit tr
 - `src/depot/worktrees.py`, `src/depot/pr_status.py` — ported, not rewritten (`remove_worktree`
   gains abort-on-archive-failure; `pr_status` gains `create_pr`).
 - `src/depot/daemon/{app,store,tmux,events,reconcile}.py` — route/table/tag/stream/prune points.
-- `lib/install-harness.sh` + `projects/*/setup.sh` — the travel mechanism create must preserve.
+- `scripts/harness/install.sh` + `projects/*/setup.sh` — the travel mechanism create must preserve.
 
 ## Verification
 Gate + a real **create → archive → unarchive → PR → trash** cycle on a throwaway branch

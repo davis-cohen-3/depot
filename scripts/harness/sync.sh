@@ -1,14 +1,14 @@
 #!/bin/bash
-# sync-harness.sh — the reverse of install-harness.sh: copy the harness FROM the
-# current worktree BACK to the canonical checkout, so improvements you make in a
-# worktree propagate to every worktree created afterward.
+# sync.sh — the reverse of install.sh: copy the harness FROM the current worktree
+# BACK to the canonical checkout, so improvements you make in a worktree propagate
+# to every worktree created afterward. Promotion is always explicit — nothing runs
+# this automatically; see README.md next to this script.
 #
 # Run from inside the worktree whose harness you want to promote:
-#   ~/dev/depot/lib/sync-harness.sh          (or pass a worktree path as $1)
+#   <depot checkout>/scripts/harness/sync.sh   (or pass a worktree path as $1)
 #
 # The canonical checkout is derived from the shared git object store
-# (git-common-dir/..), so this needs no Depot env vars. Ported from the
-# Conductor-era .conductor/sync-harness-to-master.local.sh.
+# (git-common-dir/..), so this needs no Depot env vars.
 set -euo pipefail
 
 SRC="${1:-$PWD}"
