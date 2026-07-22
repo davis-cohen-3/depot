@@ -5,11 +5,11 @@
 # It cleans up external resources and removes large regeneratable directories
 # to speed up the archive process.
 #
-# NOTE: tunnel port tracking (was $CONDUCTOR_PORT) isn't wired up in Depot yet —
-# melting's dev server auto-detects its own port per run_dev_server.sh, and Depot
-# doesn't currently capture which port a given run picked. The pkill below falls
-# back to matching any cloudflared tunnel if DEPOT_PORT is unset — broader than
-# the original per-workspace scoping. Revisit if this over-kills a shared tunnel.
+# NOTE: melting's dev server auto-detects its own port per run_dev_server.sh, and
+# Depot only re-derives DEPOT_PORT deterministically — it does not capture which
+# port a given run actually picked. The pkill below falls back to matching any
+# cloudflared tunnel if DEPOT_PORT is unset — broader than per-workspace scoping.
+# Revisit if this over-kills a shared tunnel.
 
 # ===================
 # External Resources
@@ -47,6 +47,5 @@ rm -rf venv/
 rm -rf services/scraper-v2/.venv/
 rm -rf services/scraper-v2/venv/
 
-# Remove logs and plans (workspace-specific, not committed)
+# Remove logs (workspace-specific, not committed)
 rm -rf logs/
-rm -rf plans/

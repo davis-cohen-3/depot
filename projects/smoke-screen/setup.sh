@@ -48,4 +48,4 @@ echo "3. Installing local harness (skips if repo not harnessed)..."
 
 echo ""
 echo "=== Setup complete ==="
-echo "Run dev server from Depot (r on this worktree)."
+echo "Run the dev server from Depot."
