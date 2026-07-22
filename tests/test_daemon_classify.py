@@ -48,6 +48,22 @@ def test_quiet_beyond_threshold_with_prompt_is_needs_input() -> None:
     assert call(last_output_at=100.0, now=120.0, tail="stuff\n? for shortcuts · ←") == "needs-input"
 
 
+def test_quiet_codex_rest_screen_is_needs_input() -> None:
+    tail = (
+        "› Run /review on my current changes\n\n"
+        "  gpt-5.6-sol medium · ~/workspaces/harness/depot-dogfood-1\n"
+    )
+
+    state = call(
+        last_output_at=100.0,
+        now=120.0,
+        tail=tail,
+        patterns=patterns_for("/Applications/ChatGPT.app/Contents/Resources/codex"),
+    )
+
+    assert state == "needs-input"
+
+
 def test_quiet_beyond_threshold_without_prompt_is_idle() -> None:
     assert call(last_output_at=100.0, now=120.0, tail="still working on it") == "idle"
 
@@ -74,6 +90,10 @@ def test_patterns_key_off_launch_binary_not_profile_name() -> None:
 
 def test_patterns_resolve_through_an_absolute_path() -> None:
     assert patterns_for("/opt/homebrew/bin/claude --resume") == patterns_for("claude")
+
+
+def test_patterns_for_auto_launch_use_provider_identity() -> None:
+    assert patterns_for("auto", provider="codex") == patterns_for("codex")
 
 
 def test_patterns_for_unknown_binary_is_empty() -> None:

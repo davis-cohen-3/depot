@@ -98,6 +98,40 @@ def test_agent_defaults_to_true_and_can_be_disabled(tmp_path: Path) -> None:
     assert profiles["shell"].agent is False
 
 
+def test_profile_orientation_defaults_are_provider_neutral(tmp_path: Path) -> None:
+    path = write_config(
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "claude": {"launch": "claude {prompt}"},
+                    "codex": {"launch": "codex", "seed_via": "send_keys"},
+                    "kimi": {"launch": "kimi {prompt}"},
+                    "shell": {"launch": "zsh", "agent": False},
+                }
+            }
+        ),
+    )
+
+    profiles = load_profiles(path)
+
+    assert profiles["claude"].provider == "claude"
+    assert profiles["claude"].orient_via == "hook"
+    assert profiles["codex"].orient_via == "seed"
+    assert profiles["kimi"].orient_via == "seed"
+    assert profiles["shell"].orient_via == "none"
+
+
+def test_invalid_orient_via_is_rejected(tmp_path: Path) -> None:
+    path = write_config(
+        tmp_path,
+        "profiles:\n  bad:\n    launch: x\n    orient_via: telepathy\n",
+    )
+
+    with pytest.raises(ValueError, match="telepathy"):
+        load_profiles(path)
+
+
 def test_invalid_seed_via_is_rejected(tmp_path: Path) -> None:
     path = write_config(tmp_path, "profiles:\n  bad:\n    launch: x\n    seed_via: telepathy\n")
 

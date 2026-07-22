@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import dataclass
 
 # Shared dev-server session convention. Task 07's trash guard blocks on it; task 08 imports
 # both symbols when it *creates* dev sessions — a rename here breaks 08 at import, by design.
 DEV_TAG = "@depot_dev"
+_SHELL_COMMANDS = {"bash", "dash", "fish", "nu", "sh", "zsh"}
+_SUBMIT_SETTLE_SECONDS = 0.1
 
 
 def dev_session_name(project: str, workspace: str) -> str:
@@ -39,15 +42,16 @@ def pane_state(socket: str, session: str) -> PaneState | None:
         "-p",
         "-t",
         session,
-        "#{pane_dead}\t#{pane_dead_status}\t#{pane_current_command}",
+        "#{pane_dead}\t#{pane_dead_status}\t#{pane_current_command}\t#{pane_start_command}",
     )
     # A live server with no matching session returns rc=0 and empty output, not an error.
     if result.returncode != 0 or not result.stdout.strip():
         return None
-    dead_str, _, rest = result.stdout.rstrip("\n").partition("\t")
-    status_str, _, command = rest.partition("\t")
+    dead_str, status_str, command, start_command = result.stdout.rstrip("\n").split("\t", 3)
     dead = dead_str == "1"
     exit_status = int(status_str) if dead and status_str.strip() else None
+    if not dead and command in _SHELL_COMMANDS and start_command:
+        command = start_command
     return PaneState(dead=dead, exit_status=exit_status, command=command)
 
 
@@ -56,6 +60,7 @@ def send_keys(socket: str, session: str, text: str) -> None:
     # tmux key names (C-c, Enter, ...). A separate Enter submits it. Hotspot: this types into
     # a live, possibly bypass-permissions agent session.
     _run(socket, "send-keys", "-t", session, "-l", "--", text)
+    time.sleep(_SUBMIT_SETTLE_SECONDS)
     _run(socket, "send-keys", "-t", session, "Enter")
 
 

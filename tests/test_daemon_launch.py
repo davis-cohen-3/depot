@@ -11,6 +11,7 @@ from depot.config import Profile
 from depot.daemon import tmux
 from depot.daemon.launch import launch_chat, render_command
 from depot.daemon.store import Store
+from depot.providers import ProviderAdapter, ProviderRegistry
 
 NOW = "2026-07-12T10:00:00+00:00"
 
@@ -83,7 +84,20 @@ def do_launch(
     profile: Profile,
     prompt: str = "",
     workspace_path: Path | None = None,
+    provider_registry: ProviderRegistry | None = None,
+    workspace_id: str | None = None,
 ):
+    provider_args = (
+        {"provider_registry": provider_registry} if provider_registry is not None else {}
+    )
+    if workspace_id is None:
+        workspace_id = store.ensure_legacy_workspace(
+            project="testproj",
+            name="main",
+            repo_path="/repo",
+            worktree_path=str(workspace_path or tmp_path),
+            registered_at=NOW,
+        ).id
     return launch_chat(
         store,
         socket,
@@ -91,9 +105,12 @@ def do_launch(
         workspace="main",
         workspace_path=str(workspace_path or tmp_path),
         root_path="/repo",
+        depot_env="dev",
         profile=profile,
         prompt=prompt,
         now=NOW,
+        workspace_id=workspace_id,
+        **provider_args,
     )
 
 
@@ -107,11 +124,16 @@ def test_launch_creates_tagged_session_with_manifest_row(socket: str, tmp_path: 
     assert chat.tmux_session == f"chat-{chat.id.replace('-', '')[:8]}"
     assert chat.project == "testproj"
     assert chat.workspace == "main"
+    assert chat.workspace_id
     assert chat.profile == "claude"
     assert chat.created_at == NOW
     assert chat.closed_at is None
     assert tmux.has_session(socket, chat.tmux_session) is True
     assert tmux.get_session_option(socket, chat.tmux_session, "@depot_chat_id") == chat.id
+    assert (
+        tmux.get_session_option(socket, chat.tmux_session, "@depot_workspace_id")
+        == chat.workspace_id
+    )
     remain = subprocess.run(
         ["tmux", "-L", socket, "show-options", "-t", chat.tmux_session, "-v", "remain-on-exit"],
         capture_output=True,
@@ -126,7 +148,37 @@ def test_launch_creates_tagged_session_with_manifest_row(socket: str, tmp_path: 
     ).stdout
     assert "DEPOT_ROOT_PATH=/repo" in shown
     assert "DEPOT_WORKSPACE_NAME=main" in shown
+    assert f"DEPOT_CHAT_ID={chat.id}" in shown
+    assert f"DEPOT_WORKSPACE_ID={chat.workspace_id}" in shown
+    assert "DEPOT_ENV=dev" in shown
     assert store.open_chats() == [chat]
+
+
+def test_launch_rejects_a_resolved_identity_that_does_not_match_registry(
+    socket: str, tmp_path: Path
+) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.ensure_workspace(
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa7",
+        project="testproj",
+        name="main",
+        repo_path="/repo",
+        worktree_path=str(tmp_path),
+        registered_at=NOW,
+        initialized_at=None,
+    )
+
+    chat, error = do_launch(
+        store,
+        socket,
+        tmp_path,
+        arg_profile("sleep 30"),
+        workspace_id="019f77bb-7f19-77a3-9252-2b057256faa8",
+    )
+
+    assert chat is None
+    assert "does not match" in error
+    assert store.open_chats() == []
 
 
 def test_launch_arg_mode_delivers_prompt_to_command(socket: str, tmp_path: Path) -> None:
@@ -154,6 +206,62 @@ def test_launch_send_keys_mode_stores_pending_seed(socket: str, tmp_path: Path) 
     assert error == "" and chat is not None
     assert store.pending_seed(chat.id) == "do the thing"
     assert tmux.has_session(socket, chat.tmux_session) is True
+
+
+def test_launch_resolves_auto_profile_before_starting_tmux(socket: str, tmp_path: Path) -> None:
+    executable = tmp_path / "native-agent"
+    executable.write_text("#!/bin/sh\nsleep 30\n")
+    executable.chmod(0o755)
+    registry = ProviderRegistry(
+        adapters=(
+            ProviderAdapter(
+                name="future-agent",
+                command_names=("future-agent",),
+                application_paths=(executable,),
+                launch_template="{executable}",
+            ),
+        ),
+        which=lambda _: None,
+    )
+    store = Store(tmp_path / "depot.db")
+    profile = Profile(
+        name="future-agent",
+        launch="auto",
+        seed_via="send_keys",
+    )
+
+    chat, error = do_launch(
+        store,
+        socket,
+        tmp_path,
+        profile,
+        provider_registry=registry,
+    )
+
+    assert error == ""
+    assert chat is not None
+    assert tmux.has_session(socket, chat.tmux_session) is True
+
+
+def test_seed_orientation_preserves_the_explicit_prompt(socket: str, tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    (tmp_path / ".workspace").mkdir()
+    (tmp_path / ".workspace" / "workspace.md").write_text("initialized")
+    profile = Profile(
+        name="codex",
+        launch="sleep 30",
+        seed_via="send_keys",
+        provider="codex",
+        orient_via="seed",
+    )
+
+    chat, error = do_launch(store, socket, tmp_path, profile, prompt="Review the design.")
+
+    assert error == "" and chat is not None
+    seed = store.pending_seed(chat.id)
+    assert "depot workspace" in seed
+    assert "$" not in seed
+    assert seed.endswith("Review the design.")
 
 
 def test_send_keys_seed_is_stripped_of_control_bytes(socket: str, tmp_path: Path) -> None:

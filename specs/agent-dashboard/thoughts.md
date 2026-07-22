@@ -68,6 +68,36 @@
   (tailnet-only; Tailscale provides identity + TLS), resolving the Phase-1 open fork.
   The messaging-bridge path is rejected as the interaction surface, kept only as the dumb
   push channel (ntfy).
+- DECISION (provider extensibility, Davis, 2026-07-19) — installation, diagnostics, and chat
+  launch consume an **internal provider registry** with built-in native adapters and a configurable
+  generic-terminal adapter. Agent profiles compose adapter, runtime command/environment, and model
+  endpoint so Gemini, Kimi, future CLIs, and local-model harnesses do not add provider branches to
+  Depot core. Hardcoded Claude/Codex installation lost because it repeats the current portability
+  failure; a public plugin ABI lost because packaging/versioning would delay dogfooding. Preserve
+  capability manifests as the seam for external plugins later. A local inference server alone is
+  not a Depot agent: an explicit native coding-agent CLI remains the tmux process, and opening Depot
+  never starts either an agent CLI or model server.
+- DECISION (workspace identity reconciliation, Davis, 2026-07-19) — use **safe automatic
+  registration with explicit destructive repair**. Identity is minted once: when valid
+  `.workspace/workspace.md` exists, its durable ID is authoritative; a registry-only legacy
+  workspace reuses its operational ID when memory is initialized; new creation writes one ID to
+  both layers. A valid unregistered map may be registered automatically at a workspace boundary,
+  but any map/registry mismatch or duplicate live filesystem ID fails closed and blocks chat
+  launch, setup, checkpoint, and mutation. `depot doctor` reports the conflict and a previewable
+  `depot workspace repair` command owns any retirement/reset. For the current pre-dogfood state,
+  stale operational records may be discarded once and rebuilt from valid workspace maps. Full
+  startup reconciliation lost because daemon startup should not hide filesystem mutation or let
+  one malformed worktree stop the whole service; fully explicit reconciliation lost because it
+  preserves avoidable first-run burden and permits routine state drift.
+- DECISION (dogfood UI integration, Davis, 2026-07-19) — use **vertical-slice convergence**:
+  keep the shell and API as the acceptance oracle while porting the Claude Design cockpit onto
+  proven Depot behavior one workflow at a time. Project onboarding, workspace creation/setup,
+  explicit native chat launch, intentional one-to-three-pane composition, workspace memory, and
+  mobile usability land in that order. The fully mocked cockpit is a design reference rather than
+  a replacement application; deferred handoff, messaging, parent/child, promotion, and archive
+  behavior must not masquerade as functional UI. Shell-only completion lost because it delays
+  daily usability feedback; a wholesale mockup transplant lost because it couples visual rewrite
+  risk to unfinished backend contracts.
 
 ## Grilling thread (2026-07-11)
 

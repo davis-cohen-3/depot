@@ -21,7 +21,7 @@ lint:
 test:
 	uv run pytest -q
 
-.PHONY: daemon-dev deploy serve-setup
+.PHONY: daemon-dev deploy install serve-setup web-build
 
 daemon-dev:
 	DEPOT_ENV=dev uv run python -m depot.daemon --reload
@@ -30,6 +30,14 @@ deploy:
 	git pull --ff-only
 	uv sync
 	launchctl kickstart -k gui/$$(id -u)/com.depot.daemon
+
+web-build:
+	cd web && npm run build
+
+install: setup web-build
+	uv run depot install --project-root "$(CURDIR)"
+	./scripts/serve-setup.sh
+	uv run depot doctor
 
 # Expose the prod daemon to the phone over the tailnet (tailscale serve; funnel is forbidden and
 # asserted-off by the script). Run `./scripts/serve-setup.sh --check` first for a read-only preflight.

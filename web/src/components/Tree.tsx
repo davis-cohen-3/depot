@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ChatNode, Tree as TreeData, WorkspaceNode } from '../api.ts';
+import { LaunchForm } from './LaunchForm.tsx';
 
 interface TreeProps {
   tree: TreeData;
@@ -9,7 +10,8 @@ interface TreeProps {
   onToggle: (session: string, title: string) => void;
   onLaunch: (project: string, workspace: string, profile: string, prompt: string) => void;
   onCloseChat: (chatId: string) => void;
-  onCreateWorkspace: (project: string, branch: string) => void;
+  onSelectWorkspace: (project: string, workspace: string, memoryInitialized: boolean) => void;
+  onCreateWorkspace: (project: string, branch: string, title: string, objective: string) => void;
   onArchive: (project: string, workspace: string) => void;
   onUnarchive: (project: string, workspace: string) => void;
   onTrash: (project: string, workspace: string) => void;
@@ -56,47 +58,6 @@ function ChatRow({
   );
 }
 
-function LaunchForm({
-  profiles,
-  onSubmit,
-  onCancel,
-}: {
-  profiles: string[];
-  onSubmit: (profile: string, prompt: string) => void;
-  onCancel: () => void;
-}) {
-  const [profile, setProfile] = useState(profiles[0] ?? '');
-  const [prompt, setPrompt] = useState('');
-  return (
-    <div className="launch-form">
-      <label>
-        profile
-        <select value={profile} onChange={(event) => setProfile(event.target.value)}>
-          {profiles.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        prompt
-        <textarea
-          value={prompt}
-          placeholder="optional initial prompt"
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-      </label>
-      <div className="launch-actions">
-        <button onClick={() => onSubmit(profile, prompt)} disabled={!profile}>
-          launch
-        </button>
-        <button onClick={onCancel}>cancel</button>
-      </div>
-    </div>
-  );
-}
-
 function PrForm({
   onSubmit,
   onCancel,
@@ -134,10 +95,12 @@ function NewWorkspaceForm({
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (branch: string) => void;
+  onSubmit: (branch: string, title: string, objective: string) => void;
   onCancel: () => void;
 }) {
   const [branch, setBranch] = useState('');
+  const [title, setTitle] = useState('');
+  const [objective, setObjective] = useState('');
   return (
     <div className="launch-form">
       <label>
@@ -148,8 +111,27 @@ function NewWorkspaceForm({
           onChange={(event) => setBranch(event.target.value)}
         />
       </label>
+      <label>
+        workspace title
+        <input
+          value={title}
+          placeholder="Investigate checkout race"
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <label>
+        objective
+        <textarea
+          value={objective}
+          placeholder="Find and fix duplicate charges."
+          onChange={(event) => setObjective(event.target.value)}
+        />
+      </label>
       <div className="launch-actions">
-        <button onClick={() => onSubmit(branch)} disabled={!branch.trim()}>
+        <button
+          onClick={() => onSubmit(branch, title, objective)}
+          disabled={!branch.trim() || !title.trim() || !objective.trim()}
+        >
           create
         </button>
         <button onClick={onCancel}>cancel</button>
@@ -169,6 +151,7 @@ function WorkspaceRow({
   onToggle,
   onLaunch,
   onCloseChat,
+  onSelectWorkspace,
   onArchive,
   onUnarchive,
   onTrash,
@@ -188,6 +171,7 @@ function WorkspaceRow({
   onToggle: TreeProps['onToggle'];
   onLaunch: TreeProps['onLaunch'];
   onCloseChat: TreeProps['onCloseChat'];
+  onSelectWorkspace: TreeProps['onSelectWorkspace'];
   onArchive: TreeProps['onArchive'];
   onUnarchive: TreeProps['onUnarchive'];
   onTrash: TreeProps['onTrash'];
@@ -208,7 +192,15 @@ function WorkspaceRow({
   return (
     <li className={rowClass.join(' ')}>
       <div className="workspace-row">
-        {workspace.name}
+        <button
+          className="workspace-link"
+          aria-label={`Open workspace ${workspace.name}`}
+          onClick={() =>
+            onSelectWorkspace(project, workspace.name, workspace.memory_initialized ?? false)
+          }
+        >
+          {workspace.name}
+        </button>
         {workspace.branch ? <span className="branch">{workspace.branch}</span> : null}
         {workspace.dirty ? <span className="dirty">●</span> : null}
         {workspace.missing ? <span className="branch">missing</span> : null}
@@ -314,6 +306,7 @@ function WorkspaceRow({
       {launching ? (
         <LaunchForm
           profiles={tree.profiles}
+          profileStatuses={tree.profile_statuses}
           onSubmit={(profile, prompt) => {
             setLaunching(false);
             onLaunch(project, workspace.name, profile, prompt);
@@ -358,6 +351,7 @@ function ProjectSection({
   onToggle,
   onLaunch,
   onCloseChat,
+  onSelectWorkspace,
   onArchive,
   onUnarchive,
   onTrash,
@@ -387,9 +381,9 @@ function ProjectSection({
       </summary>
       {creating ? (
         <NewWorkspaceForm
-          onSubmit={(branch) => {
+          onSubmit={(branch, title, objective) => {
             setCreating(false);
-            onCreateWorkspace(project.name, branch);
+            onCreateWorkspace(project.name, branch, title, objective);
           }}
           onCancel={() => setCreating(false)}
         />
@@ -410,6 +404,7 @@ function ProjectSection({
               onToggle={onToggle}
               onLaunch={onLaunch}
               onCloseChat={onCloseChat}
+              onSelectWorkspace={onSelectWorkspace}
               onArchive={onArchive}
               onUnarchive={onUnarchive}
               onTrash={onTrash}

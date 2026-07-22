@@ -51,6 +51,7 @@ def registry(tmp_path: Path) -> Path:
     path.write_text(
         "profiles:\n"
         "  claude:\n    launch: claude {prompt}\n    agent: true\n"
+        "  codex:\n    launch: auto\n    seed_via: send_keys\n    provider: codex\n"
         "  shell:\n    launch: zsh\n    agent: false\n"
     )
     return path
@@ -199,3 +200,30 @@ def test_pending_seed_injected_on_needs_input_and_not_notified(tmp_path: Path) -
     assert tmux.sent == [("chat-1", "do the thing")]
     assert store.pending_seed("c1") is None
     assert posts == []  # seeding its own input must not page the user, now or next tick
+
+
+def test_auto_provider_profile_injects_pending_seed_at_codex_prompt(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+    store.add_chat(chat("c1", "codex", "chat-1"))
+    store.set_pending_seed("c1", "orient first")
+    tmux = FakeTmux({"chat-1": "c1"}, {"chat-1": alive("codex")})
+    tail = (
+        "› Find and fix a bug in @filename\n\n"
+        "  gpt-5.6-sol medium · ~/workspaces/harness/depot-dogfood-1\n"
+    )
+    clock = iter([0.0, 0.0, 100.0, 100.0])
+    monitor = Monitor(
+        env_for(tmp_path),
+        registry(tmp_path),
+        tmux=tmux,
+        read_output=lambda session: tail,
+        monotonic=lambda: next(clock),
+        now_iso=lambda: "t",
+        idle_seconds=10.0,
+    )
+
+    monitor.tick()
+    monitor.tick()
+
+    assert tmux.sent == [("chat-1", "orient first")]
+    assert store.pending_seed("c1") is None

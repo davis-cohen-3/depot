@@ -41,6 +41,11 @@ def make_repo(tmp_path: Path) -> Path:
 
 def make_project(tmp_path: Path, **overrides: object) -> Project:
     repo = make_repo(tmp_path)
+    origin = tmp_path / "origin.git"
+    _git("init", "-q", "--bare", str(origin))
+    _git("-C", str(repo), "remote", "add", "origin", str(origin))
+    _git("-C", str(repo), "push", "-q", "-u", "origin", "main")
+    _git("-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main")
     root = tmp_path / "workspaces"
     root.mkdir()
     return Project(name="p", repo=repo, worktree_root=root, **overrides)  # type: ignore[arg-type]
@@ -112,6 +117,41 @@ def test_add_worktree_on_existing_target_reports_already_exists(tmp_path: Path) 
 
     assert ok is False
     assert "already exists" in reason
+
+
+def test_add_worktree_fetches_and_uses_current_origin_main(tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    _git("init", "-q", "--bare", str(origin))
+    repo = make_repo(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", str(origin))
+    _git("-C", str(repo), "push", "-q", "-u", "origin", "main")
+    _git("-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main")
+    updater = tmp_path / "updater"
+    _git("clone", "-q", str(origin), str(updater))
+    _git("-C", str(updater), "config", "user.email", "t@t")
+    _git("-C", str(updater), "config", "user.name", "t")
+    _git("-C", str(updater), "commit", "--allow-empty", "-q", "-m", "remote update")
+    _git("-C", str(updater), "push", "-q", "origin", "main")
+    remote_head = subprocess.run(
+        ["git", "-C", str(updater), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    worktree_root = tmp_path / "workspaces"
+    worktree_root.mkdir()
+    project = Project(name="p", repo=repo, worktree_root=worktree_root)
+
+    ok, _ = add_worktree(project, "feat/fresh")
+
+    created_head = subprocess.run(
+        ["git", "-C", str(worktree_root / "fresh"), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert ok is True
+    assert created_head == remote_head
 
 
 # --- setup_env ------------------------------------------------------------

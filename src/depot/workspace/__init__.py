@@ -1,0 +1,1 @@
+"""Portable Depot workspace memory."""

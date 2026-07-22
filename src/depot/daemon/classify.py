@@ -17,6 +17,7 @@ PROMPT_PATTERNS: dict[str, list[str]] = {
     # Claude Code's rest footer — present when idle at the prompt, replaced by a spinner/status
     # line while it works. Only checked once a pane has gone quiet, which suppresses redraw noise.
     "claude": [r"\?\s*for shortcuts"],
+    "codex": [r"(?m)^› [^\n]+\n(?:[ \t]*\n)*[ \t]{2}\S[^\n]*\s+·\s+[^\n]+$"],
 }
 
 # CSI: ESC [ , parameter bytes 0x30-0x3F (incl. private >< =?), intermediates 0x20-0x2F, final
@@ -28,9 +29,13 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def patterns_for(launch: str) -> list[str]:
+def patterns_for(launch: str, *, provider: str | None = None) -> list[str]:
     # Key prompt patterns off the launch binary, NOT the profile name — an arg-mode and a
     # send_keys profile can both run `claude` under different names and must share its patterns.
+    # Auto-discovered profiles have no binary in their persisted launch value, so their explicit
+    # provider identity is authoritative when it has a known prompt contract.
+    if provider in PROMPT_PATTERNS:
+        return PROMPT_PATTERNS[provider]
     try:
         tokens = shlex.split(launch)
     except ValueError:

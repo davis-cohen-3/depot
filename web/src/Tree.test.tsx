@@ -78,6 +78,7 @@ const defaults = {
   onToggle: () => {},
   onLaunch: () => {},
   onCloseChat: () => {},
+  onSelectWorkspace: () => {},
   onCreateWorkspace: () => {},
   onArchive: () => {},
   onUnarchive: () => {},
@@ -127,6 +128,44 @@ test('new-chat form submits project, workspace, profile, and prompt', () => {
   fireEvent.click(screen.getByText('launch'));
 
   expect(onLaunch).toHaveBeenCalledWith('depot', 'main', 'codex', 'fix the bug');
+});
+
+test('new-chat form shows provider readiness and disables unavailable profiles', () => {
+  const tree: TreeData = {
+    ...fixture,
+    profile_statuses: [
+      {
+        name: 'claude',
+        provider: 'claude',
+        agent: true,
+        available: true,
+        executable: '/usr/local/bin/claude',
+        source: 'path',
+        error: null,
+      },
+      {
+        name: 'codex',
+        provider: 'codex',
+        agent: true,
+        available: false,
+        executable: null,
+        source: null,
+        error: 'Codex executable was not found',
+      },
+    ],
+  };
+
+  render(<Tree tree={tree} openSessions={new Set()} {...defaults} />);
+
+  fireEvent.click(screen.getByTitle('new chat in main'));
+
+  expect(screen.getByRole('option', { name: 'claude · ready' }).hasAttribute('disabled')).toBe(
+    false,
+  );
+  expect(screen.getByRole('option', { name: 'codex · unavailable' }).hasAttribute('disabled')).toBe(
+    true,
+  );
+  expect(screen.getByRole('status').textContent).toContain('Codex executable was not found');
 });
 
 test('missing workspaces get no new-chat control', () => {
@@ -227,7 +266,7 @@ test('a PR badge renders when provided', () => {
   expect(screen.getByText('#42 open')).toBeTruthy();
 });
 
-test('the new-workspace form submits a branch through onCreateWorkspace', () => {
+test('the new-workspace form submits branch, title, and objective', () => {
   const onCreateWorkspace = vi.fn();
   render(
     <Tree
@@ -240,9 +279,20 @@ test('the new-workspace form submits a branch through onCreateWorkspace', () => 
 
   fireEvent.click(screen.getByTitle('new workspace in depot'));
   fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/new' } });
+  fireEvent.change(screen.getByLabelText('workspace title'), {
+    target: { value: 'Build project onboarding' },
+  });
+  fireEvent.change(screen.getByLabelText('objective'), {
+    target: { value: 'Add local and GitHub projects.' },
+  });
   fireEvent.click(screen.getByText('create'));
 
-  expect(onCreateWorkspace).toHaveBeenCalledWith('depot', 'feat/new');
+  expect(onCreateWorkspace).toHaveBeenCalledWith(
+    'depot',
+    'feat/new',
+    'Build project onboarding',
+    'Add local and GitHub projects.',
+  );
 });
 
 test('a run control fires onStartDev for a dev-capable workspace with no server', () => {

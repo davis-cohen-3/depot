@@ -27,12 +27,28 @@ def store(tmp_path: Path) -> Store:
     return Store(tmp_path / "depot.db")
 
 
-def tagged_session(socket: str, session: str, chat_id: str) -> None:
+def tagged_session(
+    socket: str, session: str, chat_id: str, workspace_id: str | None = None
+) -> None:
     subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", session], check=True)
     subprocess.run(
         ["tmux", "-L", socket, "set-option", "-t", session, "@depot_chat_id", chat_id],
         check=True,
     )
+    if workspace_id:
+        subprocess.run(
+            [
+                "tmux",
+                "-L",
+                socket,
+                "set-option",
+                "-t",
+                session,
+                "@depot_workspace_id",
+                workspace_id,
+            ],
+            check=True,
+        )
 
 
 def manifest_chat(chat_id: str, session: str, closed_at: str | None = None) -> Chat:
@@ -69,7 +85,7 @@ def test_chat_without_live_session_is_closed(socket: str, store: Store) -> None:
 
 
 def test_unknown_tagged_session_is_adopted(socket: str, store: Store) -> None:
-    tagged_session(socket, "chat-handmade", "uuid-stray")
+    tagged_session(socket, "chat-handmade", "uuid-stray", "workspace-stray")
 
     reconcile(store, socket)
 
@@ -77,6 +93,7 @@ def test_unknown_tagged_session_is_adopted(socket: str, store: Store) -> None:
     assert chat.id == "uuid-stray"
     assert chat.tmux_session == "chat-handmade"
     assert chat.created_at != ""
+    assert chat.workspace_id == "workspace-stray"
     assert (chat.project, chat.workspace, chat.profile) == ("", "", "")
 
 

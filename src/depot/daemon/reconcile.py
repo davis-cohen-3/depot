@@ -37,6 +37,7 @@ def reconcile(store: Store, socket: str) -> None:
                     tmux_session=session,
                     created_at=now,
                     closed_at=None,
+                    workspace_id=tmux.get_session_option(socket, session, "@depot_workspace_id"),
                 )
             )
 

@@ -119,13 +119,40 @@ def setup_env(project: Project, workspace_name: str) -> dict[str, str]:
     }
 
 
-def add_worktree(project: Project, branch: str) -> tuple[bool, str]:
+def add_worktree(project: Project, branch: str, *, base: str = "origin/main") -> tuple[bool, str]:
     """`git worktree add` only — no setup. The daemon streams setup separately, off-loop."""
     target = project.worktree_root / branch.split("/")[-1]
     if target.exists():
         return False, f"{target} already exists"
+    fetch = subprocess.run(
+        ["git", "-C", str(project.repo), "fetch", "origin", "--prune"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if fetch.returncode != 0:
+        return False, fetch.stderr.strip()
+    resolved = subprocess.run(
+        ["git", "-C", str(project.repo), "rev-parse", "--verify", f"{base}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if resolved.returncode != 0:
+        return False, f"cannot resolve committed workspace base {base!r}"
+    commit = resolved.stdout.strip()
     add = subprocess.run(
-        ["git", "-C", str(project.repo), "worktree", "add", str(target), "-b", branch],
+        [
+            "git",
+            "-C",
+            str(project.repo),
+            "worktree",
+            "add",
+            str(target),
+            "-b",
+            branch,
+            commit,
+        ],
         capture_output=True,
         text=True,
         timeout=60,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -35,7 +36,24 @@ case "$1 $2" in
 esac
 """
 
-FAKE_LAUNCHCTL = '#!/usr/bin/env bash\necho "$*" >> "$TS_CALLLOG"\n'
+FAKE_LAUNCHCTL = """#!/usr/bin/env bash
+echo "$*" >> "$TS_CALLLOG"
+if [ "$1" = bootstrap ]; then
+  n=$(cat "$TS_LAUNCHCTL_COUNT" 2>/dev/null || echo 0)
+  n=$((n + 1))
+  echo "$n" > "$TS_LAUNCHCTL_COUNT"
+  if [ "$n" -le "${TS_BOOTSTRAP_FAILURES:-0}" ]; then exit 5; fi
+fi
+"""
+
+FAKE_CURL = """#!/usr/bin/env bash
+echo "curl $*" >> "$TS_CALLLOG"
+n=$(cat "$TS_CURL_COUNT" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$TS_CURL_COUNT"
+if [ "$n" -le "${TS_CURL_FAILURES:-0}" ]; then exit 7; fi
+echo '{"status":"ok"}'
+"""
 
 
 def run_script(
@@ -45,10 +63,16 @@ def run_script(
     funnel: str = "off",
     depot_env: str = "prod",
     home: Path | None = None,
+    tailscale_in_app: bool = False,
+    bootstrap_failures: int = 0,
+    healthcheck_failures: int = 0,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     fake_dir = tmp_path / "bin"
     fake_dir.mkdir()
-    for name, body in (("tailscale", FAKE_TAILSCALE), ("launchctl", FAKE_LAUNCHCTL)):
+    tools = [("curl", FAKE_CURL), ("launchctl", FAKE_LAUNCHCTL)]
+    if not tailscale_in_app:
+        tools.append(("tailscale", FAKE_TAILSCALE))
+    for name, body in tools:
         path = fake_dir / name
         path.write_text(body)
         path.chmod(0o755)
@@ -61,7 +85,21 @@ def run_script(
         "TS_FLIP": str(tmp_path / "flip.count"),
         "FAKE_FUNNEL": funnel,
         "DEPOT_ENV": depot_env,
+        "TS_LAUNCHCTL_COUNT": str(tmp_path / "launchctl.count"),
+        "TS_BOOTSTRAP_FAILURES": str(bootstrap_failures),
+        "TS_CURL_COUNT": str(tmp_path / "curl.count"),
+        "TS_CURL_FAILURES": str(healthcheck_failures),
     }
+    if tailscale_in_app:
+        python = shutil.which("python3")
+        assert python is not None
+        (fake_dir / "python3").symlink_to(python)
+        env["PATH"] = f"{fake_dir}:/usr/bin:/bin"
+        app_cli = tmp_path / "Tailscale.app" / "Contents" / "MacOS" / "Tailscale"
+        app_cli.parent.mkdir(parents=True)
+        app_cli.write_text(FAKE_TAILSCALE)
+        app_cli.chmod(0o755)
+        env["DEPOT_TAILSCALE_APP"] = str(app_cli)
     if home is not None:
         env["HOME"] = str(home)
     result = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
@@ -76,6 +114,19 @@ def test_check_with_funnel_off_reports_host_and_port_and_never_serves(tmp_path: 
     assert "mac.tail1234.ts.net" in result.stdout
     assert "33768" in result.stdout
     assert not any("serve --bg" in call for call in calls)
+
+
+def test_check_discovers_standalone_macos_app_cli(tmp_path: Path) -> None:
+    result, calls = run_script(
+        tmp_path,
+        args=["--check"],
+        funnel="off",
+        tailscale_in_app=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "mac.tail1234.ts.net" in result.stdout
+    assert "status --json" in calls
 
 
 def test_check_aborts_when_funnel_is_on(tmp_path: Path) -> None:
@@ -116,6 +167,82 @@ def test_real_run_serves_tailnet_target_and_injects_ts_host(tmp_path: Path) -> N
     assert any("serve --bg http://127.0.0.1:33768" in call for call in calls)
     injected = plistlib.loads(plist.read_bytes())
     assert injected["EnvironmentVariables"]["DEPOT_TS_HOST"] == "mac.tail1234.ts.net"
+    assert f"bootout gui/{os.getuid()}/com.depot.daemon" in calls
+    assert f"bootstrap gui/{os.getuid()} {plist}" in calls
+    assert not any("kickstart" in call for call in calls)
+
+
+def test_real_run_retries_launchd_bootstrap_release_race(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    agents = home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    plist = agents / "com.depot.daemon.plist"
+    plist.write_bytes(
+        plistlib.dumps({"Label": "com.depot.daemon", "EnvironmentVariables": {"DEPOT_ENV": "prod"}})
+    )
+
+    result, calls = run_script(
+        tmp_path,
+        args=[],
+        funnel="off",
+        home=home,
+        bootstrap_failures=1,
+    )
+
+    assert result.returncode == 0, result.stderr
+    bootstrap = [call for call in calls if call.startswith("bootstrap ")]
+    assert bootstrap == [
+        f"bootstrap gui/{os.getuid()} {plist}",
+        f"bootstrap gui/{os.getuid()} {plist}",
+    ]
+
+
+def test_real_run_waits_for_production_health_after_reload(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    agents = home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    plist = agents / "com.depot.daemon.plist"
+    plist.write_bytes(
+        plistlib.dumps({"Label": "com.depot.daemon", "EnvironmentVariables": {"DEPOT_ENV": "prod"}})
+    )
+
+    result, calls = run_script(
+        tmp_path,
+        args=[],
+        funnel="off",
+        home=home,
+        healthcheck_failures=1,
+    )
+
+    assert result.returncode == 0, result.stderr
+    healthchecks = [call for call in calls if call.startswith("curl ")]
+    assert len(healthchecks) == 2
+    assert all("http://127.0.0.1:33768/api/health" in call for call in healthchecks)
+
+
+def test_repeat_real_run_does_not_reload_launchd_when_host_is_unchanged(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    agents = home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    plist = agents / "com.depot.daemon.plist"
+    plist.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": "com.depot.daemon",
+                "EnvironmentVariables": {
+                    "DEPOT_ENV": "prod",
+                    "DEPOT_TS_HOST": "mac.tail1234.ts.net",
+                },
+            }
+        )
+    )
+
+    result, calls = run_script(tmp_path, args=[], funnel="off", home=home)
+
+    assert result.returncode == 0, result.stderr
+    assert not any(call.startswith("bootout ") for call in calls)
+    assert not any(call.startswith("bootstrap ") for call in calls)
+    assert any("http://127.0.0.1:33768/api/health" in call for call in calls)
 
 
 def test_real_run_aborts_if_funnel_flips_on_after_serve(tmp_path: Path) -> None:
