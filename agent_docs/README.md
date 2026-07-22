@@ -11,13 +11,21 @@ same context you do.
 Start here (this index), then open only the docs relevant to the task. Don't read it all.
 
 ## What lives here
-- `architecture.md` — the system shape: components, boundaries, data flow, where things live.
+- `architecture.md` — the system shape: layers, process/persistence/security boundaries,
+  data flow, daemon/web/tmux relationships. Start here.
+- `code-map.md` — module-by-module ownership for `src/depot`, `src/depot/daemon`,
+  `src/depot/workspace`, and `web/src`.
 - `glossary.md` — the domain language (the terms that mean something specific *here*).
+- `data-model.md` — portable `.workspace/` memory vs machine-local operational SQLite;
+  identity invariants.
+- `configuration.md` — the machine-local project/provider registry (`projects.yaml`).
+- `deployment.md` — install, launchd, Tailscale, prod/dev environments, logs, updates.
+- `testing.md` — the quality gate, backend/frontend suites, tmux test isolation, real
+  acceptance testing.
 - `adr/` — Architecture Decision Records: the durable, **append-only** log of repo-level
   decisions (`adr/README.md` for the convention). Different lifecycle from the docs above —
   those describe current state and get edited/deleted as the code moves; ADRs are history and
   are superseded, never rewritten.
-- *(add as the repo needs)* `testing.md`, `data-model.md`, `auth.md`, `deployments.md`, …
 
 ## Conventions
 - Keep each doc tight and **current** — a stale context doc misleads an agent worse than none.
