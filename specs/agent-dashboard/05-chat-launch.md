@@ -44,7 +44,8 @@ Readiness-gated `send_keys` injection and all state badges (06).
 
 ## Context pointers
 - Epic README: profiles schema, tmux conventions, CC-2.
-- `docs/roadmap/01-session-cockpit.md` — seeding-rule rationale (carried decision).
+- `docs/roadmap/01-session-cockpit.md` (removed from the working tree — in git history) —
+  seeding-rule rationale (carried decision).
 
 ## Verification
 Gate + launch/close/restart walkthrough with a real agent CLI (verify-before-done).

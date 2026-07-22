@@ -19,8 +19,9 @@ daily-loop parity means running three tools, which is worse than today.
 
 ## Shared context (linked once; sub-specs point back)
 - `specs/agent-dashboard/thoughts.md` — full decision record (brainstorm + grilling, all resolved).
-- `docs/roadmap/01-session-cockpit.md` — superseded on UI; its **substrate decisions carry
-  forward** (state classifier design, seeding rule, manifest reconciliation semantics, 2026-07-10
+- `docs/roadmap/01-session-cockpit.md` *(removed from the working tree 2026-07-22 — read it
+  from git history)* — superseded on UI; its **substrate decisions carry forward** (state
+  classifier design, seeding rule, manifest reconciliation semantics, 2026-07-10
   field-validation hardenings).
 - Surviving modules: `src/depot/config.py` (registry), `src/depot/worktrees.py` (discover/create/
   remove — note: setup runs sync with 600s timeout, must move off the event loop),
