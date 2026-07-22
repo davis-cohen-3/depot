@@ -25,8 +25,9 @@ daily-loop parity means running three tools, which is worse than today.
   field-validation hardenings).
 - Surviving modules: `src/depot/config.py` (registry), `src/depot/worktrees.py` (discover/create/
   remove — note: setup runs sync with 600s timeout, must move off the event loop),
-  `src/depot/servers.py` (DEPOT_PORT allocation to preserve; subprocess model to retire),
-  `src/depot/pr_status.py`. Dying at cutover: `src/depot/app.py`, `src/depot/screens/`.
+  `src/depot/ports.py` (DEPOT_PORT allocation, preserved), `src/depot/pr_status.py`. The
+  Textual TUI (`src/depot/app.py`, `src/depot/screens/`) and the subprocess `ServerManager`
+  (`src/depot/servers.py`) were removed 2026-07-22.
 - Bridge research (2026-07-11): grouped sessions (`new-session -t <base>`, `destroy-unattached on`
   set ONLY on viewer sessions, base created `-d`, never attached directly); resize =
   `window-size latest` + `aggressive-resize on`; pty reference implementation = terminado (BSD);

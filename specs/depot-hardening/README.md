@@ -405,10 +405,10 @@ The states are distinct:
   worktree list; and
 - conflict/invalid states name both identities/paths and block unsafe shortcuts.
 
-Each state receives one explicit CLI/UI next action; none performs a bulk mutation. After the source
-frontend is proven in production, remove the unreferenced `# Depot terminal-first cockpit/` mock and
-resolve the unrelated package-lock metadata change in a separate cleanup commit. The Textual app
-remains until explicit cutover approval.
+Each state receives one explicit CLI/UI next action; none performs a bulk mutation. The
+`# Depot terminal-first cockpit/` mock and the Textual app were removed in the 2026-07-22 repo
+cleanup (cutover explicitly approved); the unrelated package-lock metadata change still awaits
+resolution in its own commit.
 
 Acceptance is objective:
 

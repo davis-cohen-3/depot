@@ -8,6 +8,10 @@ hotspots: []
 
 > Part of the [agent-dashboard epic](./README.md). **Depends on [04](./04-web-shell.md).**
 > May run in parallel with 05/06 and 07.
+>
+> **2026-07-22:** the subprocess `ServerManager` (`src/depot/servers.py`) and its tests were
+> deleted in the repo cleanup (this spec's step 3); `DEPOT_PORT` allocation lives on in
+> `src/depot/ports.py`. Read "delete the subprocess ServerManager" below as already done.
 
 ## Goal
 Dev servers **and ad-hoc terminals** run as tmux sessions on the depot socket — surviving daemon

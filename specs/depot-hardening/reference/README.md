@@ -68,7 +68,7 @@ so it may be split into its own epic or deferred without leaving a critical open
   `store.py:359`.
 - **Conventions hold.** `from __future__ import annotations` + full type hints; frozen dataclasses
   for value objects; fallible **sync** ops return `(bool, str)`, async lets exceptions bubble;
-  the Textual UI (`src/depot/app.py`, `src/depot/screens/`) stays FROZEN.
+  the formerly-frozen Textual UI was removed at cutover (2026-07-22).
 - **Migrations are additive + forward-only + idempotent**, matching the existing `Store._migrate`
   pattern; the author's prod DB already carries this branch's schema (verified), so no destructive
   migration is in scope.
