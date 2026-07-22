@@ -2,9 +2,8 @@
 # Run the SAME target locally, in /ship, and in CI — no drift.
 #
 # This is the BASE harness file. Do NOT put repo-specific commands here.
-# A repo enumerates its REAL checks in make/gate.mk (Slot 2 of OVERLAY-CONTRACT):
-#   cp make/gate.example-python.mk make/gate.mk   # or -ts, then edit
-# Onboarding = fill the overlay, not rewrite this file.
+# This repo enumerates its REAL checks in make/gate.mk (Slot 2 of OVERLAY-CONTRACT),
+# which is committed. Generic starter overlays live in the harness repo, not here.
 
 # Pull in the repo's gate + setup overlay if it exists. The leading `-` means
 # "no error if missing" so a bare drop-in still runs (just no-op green).
@@ -32,7 +31,7 @@ setup: $(SETUP_STEPS)
 
 gate-unconfigured:
 	@echo "⚠  make/gate.mk not found — the quality gate is a NO-OP."
-	@echo "   cp make/gate.example-python.mk make/gate.mk  (or -ts), then set GATE_STEPS."
+	@echo "   Restore make/gate.mk (this repo commits it) and set GATE_STEPS."
 
 # Bind THIS worktree to the spec it executes: `make work SPEC=specs/<slug>.md`.
 # Writes the gitignored .claude/active-spec pointer the SessionStart hook reads, so every
