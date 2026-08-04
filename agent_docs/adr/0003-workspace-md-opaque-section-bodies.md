@@ -1,12 +1,16 @@
 ---
 number: 0003
 title: Parse workspace.md by known headings with opaque section bodies
-status: accepted
+status: superseded-by 0004
 date: 2026-07-22
 supersedes:
 ---
 
 # 0003. Parse workspace.md by known headings with opaque section bodies
+
+> Superseded by [ADR 0004](./0004-harness-agnostic-operational-control-plane.md). The tolerant
+> parser/write contract described here is historical; Depot no longer parses or writes
+> `.workspace/` files.
 
 ## Context
 

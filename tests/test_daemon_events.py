@@ -35,7 +35,7 @@ def test_pump_events_logs_unexpected_failure_and_returns(
     queue.put_nowait("event")
     with caplog.at_level(logging.WARNING, logger="depot.daemon.app"):
         asyncio.run(_pump_events(queue, _RaisingWS(ValueError("boom"))))  # type: ignore[arg-type]
-    assert any("pump_events failed" in r.message for r in caplog.records)
+    assert any("event pump failed" in r.message for r in caplog.records)
 
 
 def test_pump_events_swallows_routine_disconnect_silently(

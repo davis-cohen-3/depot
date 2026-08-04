@@ -1,18 +1,14 @@
-"""Read-only git worktree discovery and status."""
+"""Git worktree discovery and guarded Git-only lifecycle operations."""
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from depot.config import Project
-from depot.ports import seed_port
 
-# Allowlist (not denylist): the worktree dir is `branch.split("/")[-1]`, so a hostile
-# segment must never reach the filesystem. git's own ref check runs after these.
 _NAME_RE = re.compile(r"[A-Za-z0-9._/-]+")
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -36,10 +32,8 @@ def _run(args: list[str], cwd: Path) -> str:
 def _status(path: Path) -> Worktree | None:
     branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path)
     if not branch:
-        return None  # not a git worktree
-
+        return None
     dirty = bool(_run(["git", "status", "--porcelain"], path))
-
     ahead, behind = 0, 0
     upstream = _run(["git", "rev-parse", "--abbrev-ref", "@{u}"], path)
     if upstream:
@@ -47,9 +41,8 @@ def _status(path: Path) -> Worktree | None:
         if counts:
             behind_str, ahead_str = counts.split()
             ahead, behind = int(ahead_str), int(behind_str)
-
     return Worktree(
-        project="",  # filled in by caller
+        project="",
         name=path.name,
         path=path,
         branch=branch,
@@ -62,28 +55,28 @@ def _status(path: Path) -> Worktree | None:
 def discover(project: Project) -> list[Worktree]:
     if not project.worktree_root.exists():
         return []
-    out = []
+    result: list[Worktree] = []
     for entry in sorted(project.worktree_root.iterdir()):
         if not entry.is_dir() or entry.is_symlink():
             continue
-        wt = _status(entry)
-        if wt is not None:
-            out.append(
+        worktree = _status(entry)
+        if worktree is not None:
+            result.append(
                 Worktree(
                     project=project.name,
-                    name=wt.name,
-                    path=wt.path,
-                    branch=wt.branch,
-                    dirty=wt.dirty,
-                    ahead=wt.ahead,
-                    behind=wt.behind,
+                    name=worktree.name,
+                    path=worktree.path,
+                    branch=worktree.branch,
+                    dirty=worktree.dirty,
+                    ahead=worktree.ahead,
+                    behind=worktree.behind,
                 )
             )
-    return out
+    return result
 
 
 def validate_branch_name(worktree_root: Path, name: str) -> tuple[bool, str]:
-    """Reject-at-boundary allowlist gate for a new-worktree branch name. Returns (ok, reason)."""
+    """Validate a branch and its derived worktree directory before invoking Git."""
     if not name:
         return False, "branch name is empty"
     if name.startswith("-"):
@@ -110,17 +103,8 @@ def validate_branch_name(worktree_root: Path, name: str) -> tuple[bool, str]:
     return True, ""
 
 
-def setup_env(project: Project, workspace_name: str) -> dict[str, str]:
-    """The harness-travel env contract — what puts `.claude/` into a fresh worktree."""
-    return {
-        **os.environ,
-        "DEPOT_ROOT_PATH": str(project.repo),
-        "DEPOT_WORKSPACE_NAME": workspace_name,
-    }
-
-
 def add_worktree(project: Project, branch: str, *, base: str = "origin/main") -> tuple[bool, str]:
-    """`git worktree add` only — no setup. The daemon streams setup separately, off-loop."""
+    """Create a Git worktree only; no setup, harness, or workspace files are touched."""
     target = project.worktree_root / branch.split("/")[-1]
     if target.exists():
         return False, f"{target} already exists"
@@ -130,8 +114,8 @@ def add_worktree(project: Project, branch: str, *, base: str = "origin/main") ->
         text=True,
         timeout=60,
     )
-    if fetch.returncode != 0:
-        return False, fetch.stderr.strip()
+    if fetch.returncode != 0 and base.startswith("origin/"):
+        return False, fetch.stderr.strip() or "could not fetch origin"
     resolved = subprocess.run(
         ["git", "-C", str(project.repo), "rev-parse", "--verify", f"{base}^{{commit}}"],
         capture_output=True,
@@ -139,7 +123,7 @@ def add_worktree(project: Project, branch: str, *, base: str = "origin/main") ->
         timeout=10,
     )
     if resolved.returncode != 0:
-        return False, f"cannot resolve committed workspace base {base!r}"
+        return False, f"cannot resolve committed worktree base {base!r}"
     commit = resolved.stdout.strip()
     add = subprocess.run(
         [
@@ -158,60 +142,15 @@ def add_worktree(project: Project, branch: str, *, base: str = "origin/main") ->
         timeout=60,
     )
     if add.returncode != 0:
-        return False, add.stderr.strip()
+        return False, add.stderr.strip() or add.stdout.strip()
     return True, add.stdout.strip()
 
 
-def create_worktree(project: Project, branch: str) -> tuple[bool, str]:
-    """git worktree add + run the project's setup_cmd (buffered). Returns (ok, output)."""
-    ok, output = add_worktree(project, branch)
-    if not ok:
-        return False, output
-
-    if project.setup_cmd:
-        target = project.worktree_root / branch.split("/")[-1]
-        setup = subprocess.run(
-            project.setup_cmd,
-            cwd=target,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            env=setup_env(project, target.name),
-        )
-        output += "\n" + setup.stdout.strip()
-        if setup.returncode != 0:
-            return False, output + "\n" + setup.stderr.strip()
-
-    return True, output
-
-
-def run_archive_hook(project: Project, worktree: Worktree) -> tuple[bool, str]:
-    """The pre-trash save hook. A nonzero exit OR timeout means ABORT (don't remove) — the
-    tuned hotspot: a failed save must never silently precede an irreversible force-remove."""
-    if not project.archive_cmd:
-        return True, ""
-    try:
-        archive = subprocess.run(
-            project.archive_cmd,
-            cwd=worktree.path,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env={
-                **setup_env(project, worktree.name),
-                # The seed is what start() exported unless that port was busy at
-                # launch — archive scripts scope cleanup (e.g. pkill a tunnel) by it.
-                "DEPOT_PORT": str(seed_port(project.name, worktree.name)),
-            },
-        )
-    except subprocess.TimeoutExpired:
-        return False, "archive_cmd timed out — aborted before removal"
-    if archive.returncode != 0:
-        detail = (archive.stdout + archive.stderr).strip()
-        return False, f"archive_cmd failed (rc {archive.returncode}): {detail}"
-    return True, ""
+def create_worktree(
+    project: Project, branch: str, *, base: str = "origin/main"
+) -> tuple[bool, str]:
+    """Compatibility spelling for the Git-only create operation."""
+    return add_worktree(project, branch, base=base)
 
 
 def force_remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
@@ -225,7 +164,5 @@ def force_remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, s
 
 
 def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
-    ok, message = run_archive_hook(project, worktree)
-    if not ok:
-        return False, message
+    """Remove exactly the selected Git worktree; archive hooks are intentionally absent."""
     return force_remove_worktree(project, worktree)

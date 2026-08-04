@@ -5,12 +5,12 @@ import { renderMarkdown } from '../markdown.ts';
 interface MarkdownPaneProps {
   paneId: string;
   project: string;
-  workspace: string;
+  worktree: string;
   title: string;
   onClose: (id: string) => void;
 }
 
-export function MarkdownPane({ paneId, project, workspace, title, onClose }: MarkdownPaneProps) {
+export function MarkdownPane({ paneId, project, worktree, title, onClose }: MarkdownPaneProps) {
   const [input, setInput] = useState('');
   const [loaded, setLoaded] = useState<string | null>(null);
   const [artifact, setArtifact] = useState<Artifact | null>(null);
@@ -20,7 +20,7 @@ export function MarkdownPane({ paneId, project, workspace, title, onClose }: Mar
     (target: string) => {
       const path = target.trim();
       if (!path) return;
-      fetchFile(project, workspace, path)
+      fetchFile(project, worktree, path)
         .then((data) => {
           setArtifact(data);
           setLoaded(path);
@@ -32,7 +32,7 @@ export function MarkdownPane({ paneId, project, workspace, title, onClose }: Mar
           setError(String(cause));
         });
     },
-    [project, workspace],
+    [project, worktree],
   );
 
   return (

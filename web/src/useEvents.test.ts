@@ -66,13 +66,27 @@ test('non-tree_changed frames are routed to onEvent', () => {
   renderHook(() => useEvents(() => {}, onEvent));
 
   FakeWebSocket.instances[0]!.onmessage?.({
-    data: '{"type": "setup_output", "project": "p", "workspace": "w", "line": "hi"}',
+    data: '{"type": "tree_note", "project": "p", "worktree": "w", "line": "hi"}',
   });
 
   expect(onEvent).toHaveBeenCalledWith({
-    type: 'setup_output',
+    type: 'tree_note',
     project: 'p',
-    workspace: 'w',
+    worktree: 'w',
     line: 'hi',
   });
+});
+
+test('stops reconnecting after a bounded number of failures', () => {
+  renderHook(() => useEvents(() => {}));
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    FakeWebSocket.instances.at(-1)?.onclose?.();
+    vi.advanceTimersByTime(1500 * (attempt + 1));
+  }
+
+  expect(FakeWebSocket.instances).toHaveLength(6);
+  FakeWebSocket.instances.at(-1)?.onclose?.();
+  vi.advanceTimersByTime(10000);
+  expect(FakeWebSocket.instances).toHaveLength(6);
 });

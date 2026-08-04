@@ -1,63 +1,40 @@
-# Depot project registry. Real copy lives at ~/.config/depot/projects.yaml (gitignored — local machine paths).
+# Depot project registry. Copy to ~/.config/depot/projects.yaml and edit the machine-local paths.
 
-# Session profiles: how Depot launches a chat. `launch` is a shell command template; a seeded
-# prompt is shell-quoted into {prompt} (seed_via: arg). CLIs with no prompt argument use
-# seed_via: send_keys — the chat launches bare and the prompt is typed in once the session is
-# ready (readiness gating lands with the state classifier).
-#
-# {prompt} must stay UNQUOTED — write `claude {prompt}`, never `claude "{prompt}"`. The prompt
-# is already shell-quoted before substitution; wrapping it in your own quotes reopens shell
-# injection from a web-supplied string, so Depot rejects quoted templates at load time.
-#
-# `agent: true` (the default) means the state classifier runs on the session — badges + phone
-# push on needs-input/done. Set `agent: false` for non-agent sessions (plain shells, dev servers)
-# so a shell sitting at its prompt is never classified or notified on.
-profiles:
+# Launchers are opaque process recipes. Depot records the optional provider label and kind, then
+# starts the command exactly as configured in the selected Git worktree. The user types the first
+# instruction through the attached terminal; there is no prompt placeholder or provider probing.
+launchers:
   claude:
-    launch: claude {prompt}
-    seed_via: arg
-    agent: true
-  # Built-in adapters may discover their native executable. Codex checks PATH first, then the
-  # executable bundled with ChatGPT.app. Future adapters can add candidates without installer
-  # branches; explicit commands remain authoritative for custom and local-model harnesses.
+    launch: claude
+    provider: claude
+    kind: agent
   codex:
-    launch: auto
-    seed_via: send_keys
+    launch: codex
     provider: codex
-  # Ad-hoc terminal: a plain shell in a workspace, surfaced as a distinct "Terminal" affordance.
-  # agent: false keeps the classifier/notifier off it — a shell at its prompt is not needs-input.
+    kind: agent
   shell:
     launch: zsh
-    agent: false
+    kind: terminal
 
 projects:
   smoke-screen:
     repo: ~/smoke/code/smoke-screen
     worktree_root: ~/workspaces/smoke-screen
-    setup_cmd: ~/dev/depot/projects/smoke-screen/setup.sh
     dev_cmd: ~/dev/depot/projects/smoke-screen/run.sh
-    # archive_cmd = pre-TRASH save hook: runs immediately before `git worktree remove --force`.
-    # NOT run by the reversible "archive" (set-aside) action, which touches no script. (task 07)
-    archive_cmd: ~/dev/depot/projects/smoke-screen/archive.sh
-    single_instance: true # web/admin ports pinned for Google OAuth redirect_uri allowlist
+    single_instance: true
 
   melting-v1:
     repo: ~/melting/code/v1
     worktree_root: ~/workspaces/melting
-    setup_cmd: ~/dev/depot/projects/melting-v1/setup.sh
     dev_cmd: ~/dev/depot/projects/melting-v1/run.sh
-    archive_cmd: ~/dev/depot/projects/melting-v1/archive.sh
-    single_instance: false # ports auto-detected; multiple worktrees can run concurrently
+    single_instance: false
 
   melting-v2:
     repo: ~/melting/code/melting-v2
     worktree_root: ~/workspaces/melting-v2
-    setup_cmd: ~/dev/depot/projects/melting-v2/setup.sh
     dev_cmd: ~/dev/depot/projects/melting-v2/run.sh
-    single_instance: false # scaffold stage, no port-pinning yet — guess, revisit once it's actively developed
+    single_instance: false
 
   harness:
     repo: ~/dev/agentic-engineering
     worktree_root: ~/workspaces/harness
-    setup_cmd: make setup
-    # no dev_cmd — docs/config-only repo, nothing to serve

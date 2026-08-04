@@ -47,6 +47,7 @@ def render_launch_agent(
     path_value: str,
     config_path: Path | None = None,
     ts_host: str | None = None,
+    ts_owner_login: str | None = None,
 ) -> bytes:
     state_dir = home / ".local" / "state" / "depot"
     environment = {
@@ -57,6 +58,8 @@ def render_launch_agent(
         environment["DEPOT_CONFIG_PATH"] = str(config_path)
     if ts_host is not None:
         environment["DEPOT_TS_HOST"] = ts_host
+    if ts_owner_login is not None:
+        environment["DEPOT_TS_OWNER_LOGIN"] = ts_owner_login
     return plistlib.dumps(
         {
             "Label": "com.depot.daemon",
@@ -101,10 +104,13 @@ def install_launch_agent(
     state_dir.mkdir(parents=True, exist_ok=True)
     plist_path = launch_agents / "com.depot.daemon.plist"
     ts_host = None
+    ts_owner_login = None
     if plist_path.exists():
         try:
             installed = plistlib.loads(plist_path.read_bytes())
-            ts_host = (installed.get("EnvironmentVariables") or {}).get("DEPOT_TS_HOST")
+            environment = installed.get("EnvironmentVariables") or {}
+            ts_host = environment.get("DEPOT_TS_HOST")
+            ts_owner_login = environment.get("DEPOT_TS_OWNER_LOGIN")
         except plistlib.InvalidFileException:
             pass
     rendered = render_launch_agent(
@@ -114,6 +120,7 @@ def install_launch_agent(
         path_value=path_value,
         config_path=config_path,
         ts_host=ts_host,
+        ts_owner_login=ts_owner_login,
     )
     changed = not plist_path.exists() or plist_path.read_bytes() != rendered
     if changed:

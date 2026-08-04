@@ -337,6 +337,12 @@ body {
   background: var(--dead);
 }
 
+.pane-status-label {
+  color: var(--fg-muted);
+  font: 10px/1 var(--mono);
+  text-transform: lowercase;
+}
+
 .pane-close {
   background: none;
   border: none;

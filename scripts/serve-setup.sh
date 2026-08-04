@@ -3,8 +3,9 @@
 #
 # tailscale FUNNEL (public-internet exposure) is FORBIDDEN by epic decision: our WebSocket types
 # into bypass-permissions agents, so this script asserts funnel is off and never enables it. It
-# binds nothing new — the daemon already listens on 127.0.0.1:<port>; serve reverse-proxies the
-# tailnet HTTPS host to it, and env.py adds that host to the Origin/Host allowlist via DEPOT_TS_HOST.
+# binds nothing new — the daemon's dedicated remote gateway listens on 127.0.0.1:33767; serve
+# reverse-proxies the tailnet HTTPS host to it. The gateway requires DEPOT_TS_OWNER_LOGIN before it
+# will serve the application, while DEPOT_TS_HOST keeps the existing Origin/Host guard exact.
 #
 # `--check` runs every preflight read (host, funnel state) but exposes NOTHING and mutates nothing.
 set -euo pipefail
@@ -17,11 +18,11 @@ case "${1:-}" in
   *) echo "usage: serve-setup.sh [--check]" >&2; exit 2 ;;
 esac
 
-# Port mirrors env.py: prod 33768, dev 33769.
+# Ports mirror env.py: prod daemon 33768, dev daemon 33769, remote gateway 33767.
 DEPOT_ENV="${DEPOT_ENV:-prod}"
 case "$DEPOT_ENV" in
-  prod) PORT=33768 ;;
-  dev) PORT=33769 ;;
+  prod) PORT=33768; GATEWAY_PORT=33767 ;;
+  dev) PORT=33769; GATEWAY_PORT=33767 ;;
   *) echo "DEPOT_ENV must be prod or dev (got '$DEPOT_ENV')" >&2; exit 2 ;;
 esac
 
@@ -114,6 +115,31 @@ TS_HOST="$(printf '%s' "$status_json" | python3 -c \
   'import json,sys; print(((json.load(sys.stdin) or {}).get("Self") or {}).get("DNSName","").rstrip("."))')"
 [ -n "$TS_HOST" ] || { echo "could not determine tailnet host — is tailscale up and logged in?" >&2; exit 2; }
 
+# Tailscale Serve's owner header is configured from the local node's own status identity. An
+# explicit DEPOT_TS_OWNER_LOGIN is accepted for deployments that pin the value, but a mismatch is
+# rejected so the gateway can never be silently pointed at a different account. Do not print the
+# login: it is deployment identity material, not a status banner.
+DERIVED_OWNER_LOGIN="$(printf '%s' "$status_json" | python3 -c '
+import json,sys
+
+data = json.load(sys.stdin) or {}
+self_node = data.get("Self") or {}
+user_id = str(self_node.get("UserID") or "")
+user = (data.get("User") or {}).get(user_id) or {}
+login = user.get("LoginName") or (self_node.get("UserProfile") or {}).get("LoginName") or ""
+print(login)
+')"
+OWNER_LOGIN="${DEPOT_TS_OWNER_LOGIN:-$DERIVED_OWNER_LOGIN}"
+[ -n "$OWNER_LOGIN" ] || {
+  echo "could not determine the Tailscale owner login — set DEPOT_TS_OWNER_LOGIN explicitly" >&2
+  exit 2
+}
+if [ -n "${DEPOT_TS_OWNER_LOGIN:-}" ] && [ -n "$DERIVED_OWNER_LOGIN" ] \
+  && [ "$DEPOT_TS_OWNER_LOGIN" != "$DERIVED_OWNER_LOGIN" ]; then
+  echo "DEPOT_TS_OWNER_LOGIN does not match the local Tailscale identity" >&2
+  exit 2
+fi
+
 # FUNNEL-OFF ASSERTION — refuse to touch anything if the public internet can already reach us.
 require_funnel_off preflight
 
@@ -123,8 +149,9 @@ if [ "$CHECK" = 1 ]; then
   echo "preflight OK — nothing exposed, nothing changed:"
   echo "  tailnet host : ${TS_HOST}"
   echo "  daemon port  : ${PORT} (DEPOT_ENV=${DEPOT_ENV})"
-  echo "  would serve  : https://${TS_HOST}/ -> ${TARGET} (tailnet only)"
-  echo "  would set    : DEPOT_TS_HOST=${TS_HOST} in the daemon LaunchAgent"
+  echo "  gateway port : ${GATEWAY_PORT} (owner-authenticated)"
+  echo "  would serve  : https://${TS_HOST}/ -> http://127.0.0.1:${GATEWAY_PORT} (tailnet only)"
+  echo "  would set    : Tailscale host and owner identity in the daemon LaunchAgent"
   exit 0
 fi
 
@@ -138,23 +165,60 @@ if [ "$DEPOT_ENV" != prod ]; then
 fi
 
 # --- real configuration (tailnet only; funnel never touched) ---
-tailscale serve --bg "${TARGET}"
+tailscale serve --bg "http://127.0.0.1:${GATEWAY_PORT}"
 
 # Defensive re-assert: `serve` must not have flipped funnel on.
 require_funnel_off "after serve"
 
-# Wire DEPOT_TS_HOST into the INSTALLED LaunchAgent (keeps the machine-specific value out of git),
-# then restart the daemon so the Origin/Host guard trusts the tailnet host.
+# Wire the machine-specific host and owner identity into the installed LaunchAgent (keeps both out
+# of git), then restart the daemon so the gateway and Origin/Host guard use the exact values.
 PLIST="$HOME/Library/LaunchAgents/com.depot.daemon.plist"
 if [ -f "$PLIST" ]; then
-  CURRENT_TS_HOST="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:DEPOT_TS_HOST" "$PLIST" 2>/dev/null || true)"
-  if [ "$CURRENT_TS_HOST" != "$TS_HOST" ]; then
-    /usr/libexec/PlistBuddy -c "Add :EnvironmentVariables:DEPOT_TS_HOST string ${TS_HOST}" "$PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Set :EnvironmentVariables:DEPOT_TS_HOST ${TS_HOST}" "$PLIST"
+  CURRENT_VALUES="$(python3 - "$PLIST" <<'PY'
+import plistlib
+import sys
+
+try:
+    with open(sys.argv[1], "rb") as handle:
+        values = plistlib.load(handle).get("EnvironmentVariables") or {}
+except (FileNotFoundError, plistlib.InvalidFileException, OSError):
+    values = {}
+print(values.get("DEPOT_TS_HOST", ""))
+print(values.get("DEPOT_TS_OWNER_LOGIN", ""))
+PY
+)"
+  CURRENT_TS_HOST="$(printf '%s\n' "$CURRENT_VALUES" | sed -n '1p')"
+  CURRENT_OWNER_LOGIN="$(printf '%s\n' "$CURRENT_VALUES" | sed -n '2p')"
+  if [ "$CURRENT_TS_HOST" != "$TS_HOST" ] || [ "$CURRENT_OWNER_LOGIN" != "$OWNER_LOGIN" ]; then
+    python3 - "$PLIST" "$TS_HOST" "$OWNER_LOGIN" <<'PY'
+import os
+import plistlib
+import sys
+import tempfile
+
+path, ts_host, owner_login = sys.argv[1:]
+with open(path, "rb") as handle:
+    plist = plistlib.load(handle)
+environment = plist.setdefault("EnvironmentVariables", {})
+environment["DEPOT_TS_HOST"] = ts_host
+environment["DEPOT_TS_OWNER_LOGIN"] = owner_login
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".depot-plist-")
+try:
+    with os.fdopen(fd, "wb") as handle:
+        plistlib.dump(plist, handle, sort_keys=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+finally:
+    try:
+        os.unlink(temporary)
+    except FileNotFoundError:
+        pass
+PY
     SERVICE="gui/$(id -u)/com.depot.daemon"
     launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     bootstrap_launch_agent "gui/$(id -u)" "$PLIST"
-    echo "set DEPOT_TS_HOST=${TS_HOST} in ${PLIST} and reloaded the daemon"
+    echo "updated the private remote gateway identity in ${PLIST} and reloaded the daemon"
   else
     echo "DEPOT_TS_HOST=${TS_HOST} is already configured in ${PLIST}"
   fi
@@ -163,4 +227,4 @@ else
   echo "NOTE: ${PLIST} not found — set DEPOT_TS_HOST=${TS_HOST} in the daemon env yourself." >&2
 fi
 
-echo "serving https://${TS_HOST}/ -> ${TARGET} on the tailnet (funnel off)"
+echo "serving https://${TS_HOST}/ -> http://127.0.0.1:${GATEWAY_PORT} on the tailnet (funnel off)"

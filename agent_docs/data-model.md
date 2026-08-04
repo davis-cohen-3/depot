@@ -1,62 +1,46 @@
-# Data model — portable memory vs operational state
+# Data model
 
-Two stores with opposite lifetimes (ADR 0001). **Portable workspace memory** lives inside the
-worktree and travels with the checkout. **Operational state** is machine-local SQLite the
-daemon can rebuild its view from at any boot. Neither is ever committed.
+Depot intentionally has one small durable operational model. Git owns repository/worktree state;
+tmux owns live process state; SQLite preserves stable session metadata across daemon restarts.
 
-## Portable — `.workspace/` (per worktree)
+## Git worktree
 
-Owned by `src/depot/workspace/`; created by `depot workspace init` / the daemon's
-create-workspace flow — **project setup scripts never create or touch it**. Self-ignored via
-the repo's shared `.git/info/exclude`.
+`Worktree` is discovered from the configured project root and Git. It contains name, path, branch,
+dirty, ahead, behind, and missing state. A worktree is usable without `.workspace/` files.
 
-```
-.workspace/
-├── workspace.md          the map: YAML frontmatter (schema, workspace_id, state,
-│                         created_at, updated_at) + sections (Objective, Active documents,
-│                         Current position, Next milestone, Blockers, Recent records)
-├── scoping/              brief.md · thoughts.md · research.md
-├── spec/                 requirements.md · design.md · plan.md
-├── history/              <timestamp>-<checkpoint|decision|handoff>-<uuid>.md, append-only
-└── artifacts/            free-form files
+## Session
+
+`Session` is a frozen operational record:
+
+```text
+id, project, worktree, tmux_session, launcher, provider, kind,
+created_at, closed_at, last_seen_at
 ```
 
-Templates are embedded in `codec.py`; section *bodies* are opaque free Markdown (ADR 0003 —
-tools parse frontmatter + section boundaries only). `state` moves
-active → blocked / completed / abandoned. History records are written with `O_EXCL` (never
-overwritten); `workspace.md` updates are atomic (temp + fsync + replace) under a per-workspace
-fcntl lock (`<state_dir>/workspace-locks/<sha256(workspace_id)>.lock`).
+`kind` is `agent` or `terminal`. Provider and launcher are metadata only. There is no objective,
+checkpoint, transcript, workspace identity, readiness state, classifier history, or provider
+executable status. Many sessions may share one worktree.
 
-## Machine-local — `depot.db` (per environment, in the state dir)
+## LaunchPreset
 
-Owned by `src/depot/daemon/store.py`:
+A named opaque command recipe: `name`, `launch`, optional `provider`, and `kind`. Depot stores and
+starts the command; it does not parse placeholders, resolve `auto`, or seed input.
 
-| Table | Holds |
-|---|---|
-| `workspaces` | The durable **workspace registry**: `id` (UUID), project, name, repo/worktree paths, parent links, `registered_at` / `initialized_at` / `set_aside_at` / `retired_at`, setup_override. |
-| `chats` | One row per launched chat: id, project/workspace, profile, tmux_session, `workspace_id`, `created_at` / `closed_at` / `trashed_at` (tombstone — rows are never deleted). |
-| `transitions` | Chat state history from the monitor (running / idle / needs-input / done / crashed). |
-| `notified` | Push-notification dedup per (chat, state). |
-| `pending_seeds` | Queued prompt for `send_keys` profiles, delivered when the session is ready. |
-| `archived_workspaces` | The reversible archived flag per (project, workspace). |
-| `setup_runs` | Setup executions: workspace_id, command, status, exit code, timestamps, and a log path under `<state_dir>/setup/<workspace_id>/`. |
+## DevApp
 
-Partial unique indices enforce **live** uniqueness: one non-retired row per (project, name)
-and per worktree path — retirement (`retired_at`) frees the slot instead of deleting history.
+A tagged tmux process derived from `Project.dev_cmd`, deterministic `DEPOT_PORT`, and
+`single_instance`. It is live truth in tmux, not a semantic session record.
 
-## Ownership and identity invariants
+## SQLite migration boundary
 
-- **`workspace_id` is the identity**, recorded twice: in `.workspace/workspace.md`
-  (portable) and in the `workspaces` registry row (machine-local). `identity.py` classifies
-  the alignment: `aligned` · `conflict` · `memory-unregistered` · `registry-only` ·
-  `invalid-memory` · `duplicate-id` · `unregistered`. `depot workspace repair` previews the
-  reconciling action and applies it only with `--apply` and only when safe.
-- **Chats belong to workspaces** via `chats.workspace_id`; trashing a workspace kills its
-  sessions (guarded by the `@depot_chat_id` tag) *before* stamping tombstones, so no live
-  session is ever stranded by a dead row.
-- **Checkpoint authorship:** a chat writing a checkpoint must prove it is the workspace's
-  actor — `DEPOT_CHAT_ID` + `DEPOT_WORKSPACE_ID` are checked against the registry
-  (`require_actor`); humans checkpoint as `human:<user>`. Checkpoints are optimistic-locked
-  on `expected_updated_at`.
-- **tmux is a source of truth too:** boot reconciliation trusts live sessions (matched by
-  tag) over stale rows, and adopts untagged/unknown live sessions rather than killing them.
+Fresh state creates the existing `chats` table as a migration substrate and uses only its
+operational projection. A legacy database may still contain old `workspace_id`, `trashed_at`,
+workspace registry, transition, notification, pending-seed, archive, or setup tables. The store
+opens such a database without destructive migration, but new code does not consult or write those
+fields/tables.
+
+## Optional files
+
+`.workspace/` is ordinary untracked Markdown owned by a harness or repository. Depot can render a
+requested confined Markdown/plaintext path, including arbitrary `.workspace` files, but does not
+recognize a schema, require a filename, validate headings, or write the directory.

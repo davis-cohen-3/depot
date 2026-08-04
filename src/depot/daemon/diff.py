@@ -40,7 +40,7 @@ class FileDiff:
 
 
 @dataclass(frozen=True)
-class WorkspaceDiff:
+class WorktreeDiff:
     files: tuple[FileDiff, ...]
 
 
@@ -193,7 +193,7 @@ def _untracked_filediff(root: Path, rel: str) -> FileDiff:
     )
 
 
-def worktree_diff(path: Path) -> WorkspaceDiff:
+def worktree_diff(path: Path) -> WorktreeDiff:
     """Working-tree-vs-HEAD diff (staged + unstaged) plus untracked files, parsed to JSON.
 
     Assumes HEAD exists (every real worktree branches off a commit via `add_worktree`); on a
@@ -207,4 +207,4 @@ def worktree_diff(path: Path) -> WorkspaceDiff:
     others = _run(["git", "ls-files", "--others", "--exclude-standard", "-z"], path)
     files.extend(_untracked_filediff(path, rel) for rel in others.split("\0") if rel)
     files.sort(key=lambda file: file.path)
-    return WorkspaceDiff(files=tuple(files))
+    return WorktreeDiff(files=tuple(files))

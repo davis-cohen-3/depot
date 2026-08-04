@@ -1,82 +1,39 @@
 # Deployment
 
-How Depot runs on this machine: a persistent macOS LaunchAgent daemon (prod) plus an isolated
-foreground dev daemon, with private Tailscale Serve for phone access.
+Depot runs as a persistent macOS LaunchAgent in production and as an isolated foreground daemon
+for development. Both bind loopback; phone traffic goes through private Tailscale Serve.
 
-## Environments
+| | prod | dev |
+|---|---|---|
+| Start | LaunchAgent `com.depot.daemon` | `make daemon-dev` |
+| `DEPOT_ENV` | `prod` | `dev` |
+| HTTP port | 33768 | 33769 |
+| Remote gateway | 127.0.0.1:33767 (prod only) | none |
+| tmux socket | `depot` | `depot-dev` |
+| state dir | `~/.local/state/depot` | `~/.local/state/depot-dev` |
 
-|                | prod                                   | dev                                  |
-|----------------|----------------------------------------|--------------------------------------|
-| Start          | LaunchAgent `com.depot.daemon`         | `make daemon-dev` (foreground, `--reload`) |
-| `DEPOT_ENV`    | `prod` (default)                       | `dev`                                |
-| HTTP port      | 33768                                  | 33769                                |
-| tmux socket    | `depot`                                | `depot-dev`                          |
-| State dir      | `~/.local/state/depot`                 | `~/.local/state/depot-dev`           |
+`make install` installs dependencies, builds the web shell, writes the LaunchAgent plist,
+configures tailnet-only Serve, and runs `depot doctor`. `make deploy` updates dependencies and
+kickstarts the installed daemon; rerun `make install` when the frontend bundle or plist inputs
+change.
 
-Both daemons bind `127.0.0.1` only; remote access goes through Tailscale Serve (below). Chats
-and dev servers live in the environment's own tmux server, so prod and dev never see each
-other's sessions.
+## Phone access
 
-Environment overrides (resolved in `src/depot/daemon/env.py`): `DEPOT_ENV`,
-`DEPOT_STATE_DIR`, `DEPOT_CONFIG_PATH` (default `~/.config/depot/projects.yaml`),
-`DEPOT_TS_HOST` (tailnet hostname the Origin/Host guard trusts), and
-`DEPOT_NTFY_TOPIC` / `DEPOT_NTFY_SERVER` (push notifications).
+`scripts/serve-setup.sh` maps the tailnet HTTPS endpoint to the dedicated owner-authenticated
+gateway at `127.0.0.1:33767`, proves Funnel is off, derives the local Tailscale owner login, and
+configures `DEPOT_TS_HOST` plus `DEPOT_TS_OWNER_LOGIN` in the installed plist. The ordinary
+desktop daemon remains on `127.0.0.1:33768`; `OriginHostGuard` trusts only the configured exact
+Host/Origin values, and the gateway rejects every request without the exact Tailscale identity.
+Use `./scripts/serve-setup.sh --check` for a read-only preflight.
 
-## Install / update the service — `make install`
+## Runtime state
 
-`make install` runs, in order: `make setup` (uv + npm deps), the web build,
-`uv run depot install --project-root <repo>`, `./scripts/serve-setup.sh`, and
-`uv run depot doctor`.
+The state directory contains:
 
-`depot install` (`src/depot/install.py`) renders
-`~/Library/LaunchAgents/com.depot.daemon.plist` from the current checkout: it runs
-`uv run --project <repo> python -m depot.daemon` with `DEPOT_ENV=prod` and the resolved
-`PATH`/config path; `RunAtLoad` + `KeepAlive` keep the daemon up. The plist is written
-atomically, and an existing `DEPOT_TS_HOST` is carried over from the installed copy so
-reinstalling never drops tailnet access. Re-running is safe and is how the service definition
-updates:
+- `depot.db` — the minimal operational session registry;
+- `daemon.log` and `daemon.err.log` — LaunchAgent output;
+- no transcript sink: Depot does not run `tmux pipe-pane` or persist pane output.
 
-- plist unchanged → `launchctl kickstart -k` (restart in place)
-- plist changed → `launchctl bootout` + `bootstrap` (launchd drops stale cached paths)
-- not loaded → `bootstrap`
-
-## Redeploy after a pull — `make deploy`
-
-`git pull --ff-only` + `uv sync` + `launchctl kickstart -k gui/$(id -u)/com.depot.daemon`.
-Use it when only Python code changed; re-run `make install` when the plist inputs (repo path,
-uv, config path) or the web bundle changed.
-
-## Phone access — Tailscale Serve, Funnel forbidden
-
-`./scripts/serve-setup.sh` (run by `make install`; also `make serve-setup`) points
-`tailscale serve` at the prod daemon — `https://<host>.ts.net/` → `127.0.0.1:33768`,
-**tailnet only**. Tailscale **Funnel (public-internet exposure) is forbidden**: the terminal
-WebSocket types into bypass-permissions agents, so the script asserts Funnel is off and fails
-closed when it cannot prove it. It then injects `DEPOT_TS_HOST=<host>.ts.net` into the
-**installed** plist copy and restarts the daemon so the Origin/Host guard trusts the tailnet
-host — the machine-specific hostname lives only under `~/Library/LaunchAgents/`, never in git.
-
-Read-only preflight (exposes nothing, mutates nothing): `./scripts/serve-setup.sh --check`.
-
-## Runtime state and logs
-
-Everything machine-local lives under the environment's state dir
-(`~/.local/state/depot[-dev]/`):
-
-- `depot.db` — operational SQLite (chats, workspace registry, setup runs; see
-  [data-model.md](data-model.md))
-- `daemon.log` / `daemon.err.log` — LaunchAgent stdout/stderr (prod; the dev daemon logs to
-  its foreground terminal)
-- `logs/<session>.log` — piped tmux pane output per chat session
-- `setup/<workspace_id>/<run_id>.log` — worktree setup runs
-- `workspace-locks/` — per-workspace fcntl locks for checkpoint writes
-
-## Inspect / restart / uninstall
-
-- **Inspect:** `uv run depot doctor` (config, providers, Tailscale, daemon reachability,
-  workspace identity); `launchctl print gui/$(id -u)/com.depot.daemon`;
-  `curl http://127.0.0.1:33768/api/health`.
-- **Restart:** `launchctl kickstart -k gui/$(id -u)/com.depot.daemon`.
-- **Uninstall:** `launchctl bootout gui/$(id -u)/com.depot.daemon`, then delete
-  `~/Library/LaunchAgents/com.depot.daemon.plist`. State under `~/.local/state/depot/`
-  survives until removed by hand.
+Git worktrees and tagged tmux sessions remain authoritative. A daemon restart reconciles existing
+sessions and does not launch replacements. `depot doctor` reports config, launcher count,
+Tailscale, and daemon health.

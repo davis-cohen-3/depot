@@ -1,28 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchDiff, type WorkspaceDiff } from '../api.ts';
+import { fetchDiff, type WorktreeDiff } from '../api.ts';
 
 interface DiffPaneProps {
   paneId: string;
   project: string;
-  workspace: string;
+  worktree: string;
   title: string;
   onClose: (id: string) => void;
 }
 
 const sign = (kind: string) => (kind === 'add' ? '+' : kind === 'del' ? '−' : ' ');
 
-export function DiffPane({ paneId, project, workspace, title, onClose }: DiffPaneProps) {
-  const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
+export function DiffPane({ paneId, project, worktree, title, onClose }: DiffPaneProps) {
+  const [diff, setDiff] = useState<WorktreeDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    fetchDiff(project, workspace)
+    fetchDiff(project, worktree)
       .then((data) => {
         setDiff(data);
         setError(null);
       })
       .catch((cause: unknown) => setError(String(cause)));
-  }, [project, workspace]);
+  }, [project, worktree]);
 
   useEffect(load, [load]);
 
