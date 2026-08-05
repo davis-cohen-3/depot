@@ -86,6 +86,28 @@ test('the compose deck keeps at most three deliberate panes', () => {
   ]);
 });
 
+test('openEvicting admits into a full deck by evicting the oldest pane', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.open(terminal('session-a')));
+  act(() => result.current.open(terminal('session-b')));
+  act(() => result.current.open(terminal('session-c')));
+  act(() => result.current.openEvicting(terminal('session-d')));
+
+  expect(result.current.panes.map((pane) => pane.id)).toEqual([
+    'session-b',
+    'session-c',
+    'session-d',
+  ]);
+
+  act(() => result.current.openEvicting(terminal('session-c')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual([
+    'session-b',
+    'session-c',
+    'session-d',
+  ]);
+});
+
 test('tree toggles cannot bypass the three-pane limit', () => {
   const { result } = renderHook(() => usePanes());
 

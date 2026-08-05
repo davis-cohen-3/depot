@@ -32,6 +32,7 @@ def launch(
     *,
     project: str = "depot",
     name: str = "main",
+    now: str = NOW,
 ) -> Session:
     result, error = launch_session(
         store,
@@ -41,7 +42,7 @@ def launch(
         worktree_path=str(worktree),
         depot_env="dev",
         launcher=preset,
-        now=NOW,
+        now=now,
     )
     assert error == ""
     assert result is not None
@@ -75,7 +76,15 @@ def test_two_sessions_share_a_worktree_without_provider_or_prompt_state(
 ) -> None:
     store = Store(tmp_path / "depot.db")
     first = launch(store, socket, tmp_path, LaunchPreset("agent", "sleep 30", "codex", "agent"))
-    second = launch(store, socket, tmp_path, LaunchPreset("shell", "sleep 30", None, "terminal"))
+    # A later timestamp keeps open_sessions() ordering deterministic: with a shared frozen NOW
+    # the ORDER BY (created_at, id) tie broke on random UUID — a coin-flip gate.
+    second = launch(
+        store,
+        socket,
+        tmp_path,
+        LaunchPreset("shell", "sleep 30", None, "terminal"),
+        now="2026-08-03T10:00:05+00:00",
+    )
 
     assert first.id != second.id
     assert first.tmux_session != second.tmux_session

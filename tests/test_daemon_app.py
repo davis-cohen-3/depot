@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import sqlite3
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from typing import Iterator
 
 import pytest
 import yaml
+from fastapi import WebSocket
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+from depot import worktrees
+from depot.daemon import tmux
 from depot.daemon.app import create_app
 from depot.daemon.env import DaemonEnv
-from depot.daemon.store import Store
+from depot.daemon.store import Session, Store
 
 
 def git(*args: str) -> None:
@@ -190,3 +198,327 @@ def test_create_file_diff_dev_and_guarded_trash_routes(fixture) -> None:
                 ).fetchone()
                 is None
             )
+
+
+def make_client(env: DaemonEnv, registry: Path) -> TestClient:
+    # No context manager: these tests exercise routes without the lifespan's reconcile pass.
+    env.state_dir.mkdir(parents=True, exist_ok=True)
+    return TestClient(create_app(env, projects_path=registry), base_url="http://localhost:33769")
+
+
+def seed_session(state_dir: Path, session_id: str, tmux_session: str) -> Store:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    store = Store(state_dir / "depot.db")
+    store.add_session(
+        Session(
+            id=session_id,
+            project="depot",
+            worktree="main",
+            tmux_session=tmux_session,
+            launcher="shell",
+            provider=None,
+            kind="terminal",
+            created_at="2026-08-03T10:00:00+00:00",
+            closed_at=None,
+            last_seen_at=None,
+        )
+    )
+    return store
+
+
+def take_session_name(socket: str, name: str, owner: str) -> None:
+    subprocess.run(
+        ["tmux", "-L", socket, "new-session", "-d", "-s", name, "sleep", "30"], check=True
+    )
+    subprocess.run(
+        ["tmux", "-L", socket, "set-option", "-t", name, tmux.SESSION_TAG, owner], check=True
+    )
+
+
+def test_close_with_session_already_dead_still_stamps(fixture) -> None:
+    env, registry, _root = fixture
+    store = seed_session(env.state_dir, "uuid-gone", "session-gone")
+    client = make_client(env, registry)
+
+    response = client.post("/api/sessions/uuid-gone/close", headers=HEADERS)
+
+    assert response.status_code == 200
+    (kept,) = store.all_sessions()
+    assert kept.closed_at is not None
+
+
+def test_close_never_kills_a_session_with_mismatched_tag(fixture) -> None:
+    env, registry, _root = fixture
+    store = seed_session(env.state_dir, "uuid-mine", "session-taken")
+    take_session_name(env.socket, "session-taken", "someone-else")
+    client = make_client(env, registry)
+
+    response = client.post("/api/sessions/uuid-mine/close", headers=HEADERS)
+
+    assert response.status_code == 200
+    assert tmux.has_session(env.socket, "session-taken") is True
+    (kept,) = store.all_sessions()
+    assert kept.closed_at is not None
+
+
+def test_close_unknown_session_is_404(fixture) -> None:
+    env, registry, _root = fixture
+
+    response = make_client(env, registry).post("/api/sessions/no-such/close", headers=HEADERS)
+
+    assert response.status_code == 404
+
+
+def test_trash_skips_a_mismatched_tag_session_and_still_removes_the_worktree(fixture) -> None:
+    env, registry, root = fixture
+    seed_session(env.state_dir, "uuid-mine", "session-taken")
+    take_session_name(env.socket, "session-taken", "someone-else")
+    client = make_client(env, registry)
+
+    response = client.post(
+        "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+    )
+
+    assert response.status_code == 200
+    assert not (root / "main").exists()
+    assert tmux.has_session(env.socket, "session-taken") is True
+    assert Store(env.state_dir / "depot.db").sessions_for("depot", "main") == []
+
+
+def test_stop_dev_app_works_after_the_worktree_directory_is_gone(fixture) -> None:
+    env, registry, root = fixture
+    client = make_client(env, registry)
+    start = client.post("/api/dev-apps/depot/main/start", headers=HEADERS)
+    assert start.status_code == 201
+    session = start.json()["session"]
+    repo = root.parent / "repo"
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "remove", "--force", str(root / "main")],
+        check=True,
+        capture_output=True,
+    )
+
+    response = client.post("/api/dev-apps/depot/main/stop", headers=HEADERS)
+
+    assert response.status_code == 200
+    assert tmux.has_session(env.socket, session) is False
+
+
+def test_lifespan_warns_when_only_legacy_profiles_are_configured(
+    fixture, tmp_path: Path, caplog
+) -> None:
+    env, _registry, _root = fixture
+    legacy = tmp_path / "legacy.yaml"
+    legacy.write_text(yaml.safe_dump({"projects": {}, "profiles": {"claude": {"launch": "auto"}}}))
+
+    with caplog.at_level(logging.WARNING):
+        with TestClient(create_app(env, projects_path=legacy), base_url="http://localhost:33769"):
+            pass
+
+    assert any(
+        "profiles" in record.message and "launchers" in record.message for record in caplog.records
+    )
+
+
+async def _asgi_status(app, method: str, path: str, port: int, body: dict | None = None) -> int:
+    # Drive the ASGI app directly so two requests share ONE event loop and genuinely overlap —
+    # a TestClient/thread pair would each run its own loop, and the asyncio locks only
+    # serialize coroutines on the same loop.
+    payload = json.dumps(body).encode() if body is not None else b""
+    headers = [
+        (b"host", f"localhost:{port}".encode()),
+        (b"origin", f"http://localhost:{port}".encode()),
+    ]
+    if body is not None:
+        headers.append((b"content-type", b"application/json"))
+        headers.append((b"content-length", str(len(payload)).encode()))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": headers,
+        "server": ("localhost", port),
+        "client": ("127.0.0.1", 5555),
+    }
+    messages = iter([{"type": "http.request", "body": payload, "more_body": False}])
+
+    async def receive():
+        return next(messages, {"type": "http.disconnect"})
+
+    captured: dict[str, int] = {}
+
+    async def send(message) -> None:
+        if message["type"] == "http.response.start":
+            captured["status"] = message["status"]
+
+    await app(scope, receive, send)
+    return captured["status"]
+
+
+def test_concurrent_single_instance_starts_yield_one_201_and_one_409(fixture) -> None:
+    env, registry, root = fixture
+    repo = root.parent / "repo"
+    git("-C", str(repo), "worktree", "add", str(root / "other"), "-b", "worktree-other", "HEAD")
+    app = create_app(env, projects_path=registry)
+
+    async def race() -> list[int]:
+        return sorted(
+            await asyncio.gather(
+                _asgi_status(app, "POST", "/api/dev-apps/depot/main/start", env.port),
+                _asgi_status(app, "POST", "/api/dev-apps/depot/other/start", env.port),
+            )
+        )
+
+    # The dev lock makes the single_instance check-and-create atomic per project: exactly
+    # one start wins, the other is rejected — never two live dev apps.
+    assert asyncio.run(race()) == [201, 409]
+
+
+def test_trash_serializes_with_dev_app_start(fixture, monkeypatch) -> None:
+    env, registry, root = fixture
+    env.state_dir.mkdir(parents=True, exist_ok=True)
+    app = create_app(env, projects_path=registry)
+    entered = threading.Event()
+    release = threading.Event()
+    real_remove = worktrees.force_remove_worktree
+
+    def blocking_remove(project, worktree):
+        entered.set()
+        assert release.wait(timeout=10)
+        return real_remove(project, worktree)
+
+    monkeypatch.setattr(worktrees, "force_remove_worktree", blocking_remove)
+
+    async def run() -> tuple[int, int]:
+        trash = asyncio.create_task(
+            _asgi_status(
+                app, "POST", "/api/worktrees/depot/main/trash", env.port, {"confirmed": True}
+            )
+        )
+        assert await asyncio.to_thread(entered.wait, 10)
+        start = asyncio.create_task(
+            _asgi_status(app, "POST", "/api/dev-apps/depot/main/start", env.port)
+        )
+        await asyncio.sleep(0.05)
+        release.set()
+        trash_status = await trash
+        start_status = await start
+        return trash_status, start_status
+
+    trash_status, start_status = asyncio.run(run())
+
+    # A dev app must not start between trash's dev_session_live check and the force-remove:
+    # once trash holds the dev lock, the racing start waits and then finds the worktree gone.
+    assert trash_status == 200
+    assert start_status == 404
+    assert tmux.dev_session_live(env.socket, "depot", "main") is False
+
+
+def guard_env(tmp_path: Path, ts_host: str | None = None) -> DaemonEnv:
+    return DaemonEnv(
+        name="dev",
+        socket=f"depot-test-{uuid.uuid4().hex[:8]}",
+        port=33769,
+        state_dir=tmp_path / "state",
+        config_path=tmp_path / "missing.yaml",
+        ts_host=ts_host,
+    )
+
+
+def test_foreign_origin_is_rejected(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/api/health", headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403
+
+
+def test_allowed_localhost_origin_passes(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/api/health", headers={"Origin": f"http://localhost:{env.port}"})
+
+    assert response.status_code == 200
+
+
+def test_foreign_host_is_rejected(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    response = client.get("/api/health", headers={"Host": f"attacker.example:{env.port}"})
+
+    assert response.status_code == 403
+
+
+def test_missing_origin_on_post_is_rejected(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    assert client.post("/api/refresh").status_code == 403
+    assert (
+        client.post("/api/refresh", headers={"Origin": f"http://localhost:{env.port}"}).status_code
+        == 200
+    )
+
+
+def test_duplicate_origin_headers_are_rejected(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    client = TestClient(create_app(env), base_url=f"http://localhost:{env.port}")
+
+    response = client.get(
+        "/api/health",
+        headers=[
+            ("Origin", "https://evil.example"),
+            ("Origin", f"http://localhost:{env.port}"),
+        ],
+    )
+
+    assert response.status_code == 403
+
+
+def test_configured_ts_host_origin_and_host_pass(tmp_path: Path) -> None:
+    env = guard_env(tmp_path, ts_host="mac.tail1234.ts.net")
+    client = TestClient(create_app(env), base_url="https://mac.tail1234.ts.net")
+
+    response = client.get("/api/health", headers={"Origin": "https://mac.tail1234.ts.net"})
+
+    assert response.status_code == 200
+
+
+def test_websocket_handshake_with_foreign_origin_is_rejected(tmp_path: Path) -> None:
+    env = guard_env(tmp_path)
+    # no static mount — this test appends its own route after create_app
+    app = create_app(env, web_dist=Path("/nonexistent"))
+
+    @app.websocket("/ws/echo")
+    async def echo(ws: WebSocket) -> None:
+        await ws.accept()
+        await ws.send_text("hi")
+
+    client = TestClient(app, base_url=f"http://localhost:{env.port}")
+
+    # websocket_connect ignores base_url for the Host header, so set it explicitly
+    host = {"Host": f"localhost:{env.port}"}
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            "/ws/echo", headers={"Origin": "https://evil.example", **host}
+        ) as ws:
+            ws.receive_text()
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/echo", headers=host) as ws:
+            ws.receive_text()
+
+    with client.websocket_connect(
+        "/ws/echo", headers={"Origin": f"http://localhost:{env.port}", **host}
+    ) as ws:
+        assert ws.receive_text() == "hi"

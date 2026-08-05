@@ -64,6 +64,15 @@ export function usePanes() {
     );
   }, []);
 
+  // Explicit-intent open: always admits, evicting the oldest pane when the deck is full. Used
+  // for a followed deep link, which must not be silently dropped by a restored full layout.
+  const openEvicting = useCallback((pane: Pane) => {
+    setPanes((current) => {
+      if (current.some((existing) => existing.id === pane.id)) return current;
+      return [...(current.length >= 3 ? current.slice(1) : current), pane];
+    });
+  }, []);
+
   const close = useCallback((id: string) => {
     setPanes((current) => current.filter((pane) => pane.id !== id));
   }, []);
@@ -72,5 +81,5 @@ export function usePanes() {
     setPanes(next.slice(0, 3));
   }, []);
 
-  return { panes, toggle, open, close, replace };
+  return { panes, toggle, open, openEvicting, close, replace };
 }

@@ -72,3 +72,29 @@ def load_launchers(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, LaunchP
         return {}
     launchers_raw = _read(config_path).get("launchers", {})
     return {name: LaunchPreset.from_dict(name, data) for name, data in launchers_raw.items()}
+
+
+def launcher_migration_warning(config_path: Path = DEFAULT_CONFIG_PATH) -> str | None:
+    """A machine still on the pre-cutover `profiles:` schema silently gets zero launchers.
+
+    Returned as a message (logged once at daemon startup) instead of raising: the tree, files,
+    and dev apps still work without launchers, so boot must not fail — but nothing can launch
+    until the config is migrated by hand. For the same reason this never raises: a malformed
+    registry (likely mid-hand-edit) keeps failing per-request exactly as before instead of
+    turning the boot-time warning into a boot failure.
+    """
+    if not config_path.exists():
+        return None
+    try:
+        data = _read(config_path)
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if "profiles" in data and "launchers" not in data:
+        return (
+            f"{config_path} defines `profiles:` but no `launchers:`; the control plane reads "
+            "only `launchers:`, so the launch picker will be empty. Migrate each profile to an "
+            "explicit launcher command — see agent_docs/configuration.md."
+        )
+    return None

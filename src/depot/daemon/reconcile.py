@@ -17,7 +17,10 @@ def reconcile(store: Store, socket: str) -> None:
             live[tag.session_id] = (session_name, tag.kind)
         elif tag.legacy_id:
             # Old tmux tags are read once so a daemon upgrade does not lose an attachable process.
-            live[tag.legacy_id] = (session_name, tag.kind or "agent")
+            # The kind option is human-editable live truth; anything unrecognized adopts as
+            # "agent" instead of crashing boot inside lifespan.
+            kind = tag.kind if tag.kind in {"agent", "terminal"} else "agent"
+            live[tag.legacy_id] = (session_name, kind)
 
     sessions = store.all_sessions()
     known_ids = {session.id for session in sessions}

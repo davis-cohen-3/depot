@@ -150,7 +150,8 @@ def session_tags(socket: str) -> dict[str, SessionTags]:
         return {}
     out: dict[str, SessionTags] = {}
     for line in result.stdout.splitlines():
-        values = line.split("\t")
+        # maxsplit keeps a tab inside the last field from discarding the whole line
+        values = line.split("\t", 3)
         if len(values) != 4:
             continue
         name = values[0]

@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from depot.config import LaunchPreset, Project, load_launchers, load_projects
+from depot.config import (
+    LaunchPreset,
+    Project,
+    launcher_migration_warning,
+    load_launchers,
+    load_projects,
+)
 
 EXAMPLE = Path(__file__).parent.parent / "config" / "projects.example.yaml"
 
@@ -74,3 +80,38 @@ def test_missing_registry_raises_with_example_hint() -> None:
 
 def test_missing_launcher_map_is_empty(tmp_path: Path) -> None:
     assert load_launchers(write_config(tmp_path, {"projects": {}})) == {}
+
+
+def test_profiles_without_launchers_yields_a_migration_warning(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"projects": {}, "profiles": {"claude": {"launch": "auto"}}})
+
+    warning = launcher_migration_warning(path)
+
+    assert warning is not None
+    assert "profiles" in warning
+    assert "launchers" in warning
+
+
+def test_migration_warning_never_turns_a_bad_registry_into_a_boot_failure(tmp_path: Path) -> None:
+    # The warning runs inside daemon lifespan; a registry malformed mid-hand-edit must degrade
+    # to "no warning", not kill boot (config errors keep surfacing per-request as before).
+    registry = tmp_path / "projects.yaml"
+    registry.write_text("launchers: {\n  claude: [unclosed\n")
+    assert launcher_migration_warning(registry) is None
+
+    registry.write_text("42\n")
+    assert launcher_migration_warning(registry) is None
+
+
+def test_no_migration_warning_when_launchers_exist_or_config_is_missing(tmp_path: Path) -> None:
+    both = write_config(
+        tmp_path,
+        {
+            "profiles": {"claude": {"launch": "auto"}},
+            "launchers": {"shell": {"launch": "zsh", "kind": "terminal"}},
+        },
+    )
+
+    assert launcher_migration_warning(both) is None
+    assert launcher_migration_warning(write_config(tmp_path, {"projects": {}})) is None
+    assert launcher_migration_warning(Path("/nonexistent/projects.yaml")) is None

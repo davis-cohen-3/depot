@@ -72,6 +72,27 @@ def test_unknown_tagged_session_is_adopted_as_unassigned(tmp_path: Path, monkeyp
     assert adopted.kind == "terminal"
 
 
+def test_garbage_legacy_kind_adopts_as_agent_instead_of_crashing_boot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    store = Store(tmp_path / "depot.db")
+    monkeypatch.setattr(
+        tmux,
+        "session_tags",
+        lambda _socket: {
+            "chat-poisoned": tmux.SessionTags(None, "banana", "legacy-poisoned"),
+            "session-ok": tmux.SessionTags("ok-id", "terminal", None),
+        },
+    )
+
+    reconcile(store, "socket")
+
+    adopted = store.get_session("legacy-poisoned")
+    assert adopted is not None
+    assert adopted.kind == "agent"
+    assert store.get_session("ok-id") is not None
+
+
 def test_legacy_chat_tag_reuses_existing_session_without_workspace_lookup(
     tmp_path: Path, monkeypatch
 ) -> None:

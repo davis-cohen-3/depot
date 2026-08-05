@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { SessionNode, Tree as TreeData } from './api.ts';
 
@@ -14,8 +14,15 @@ const mocks = vi.hoisted(() => ({
   stopDevApp: vi.fn(),
 }));
 
+const eventsMock = vi.hoisted(() => ({
+  status: 'online' as 'connecting' | 'online' | 'offline',
+  reconnect: vi.fn(),
+}));
+
 vi.mock('./api.ts', () => mocks);
-vi.mock('./useEvents.ts', () => ({ useEvents: () => undefined }));
+vi.mock('./useEvents.ts', () => ({
+  useEvents: () => ({ status: eventsMock.status, reconnect: eventsMock.reconnect }),
+}));
 vi.mock('./components/TerminalPane.tsx', () => ({
   TerminalPane: ({
     session,
@@ -96,6 +103,8 @@ const newSession: SessionNode = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
+  eventsMock.status = 'online';
   mocks.fetchTree.mockResolvedValue(tree);
   mocks.addProject.mockResolvedValue({ name: 'payments' });
   mocks.launchSession.mockResolvedValue(newSession);
@@ -110,7 +119,12 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.history.replaceState({}, '', '/');
 });
+
+function conflictError(detail: { code: string }): Error {
+  return Object.assign(new Error(`conflict: ${detail.code}`), { detail });
+}
 
 test('opens an ordinary worktree as an operational control room', async () => {
   render(<App />);
@@ -170,6 +184,104 @@ test('close, create, diff, file, dev, and trash controls use operational callbac
 
   fireEvent.click(screen.getByTitle('trash main'));
   expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('a dirty-worktree trash conflict offers a confirmed allow-dirty retry', async () => {
+  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dirty_worktree' }));
+  render(<App />);
+  await screen.findByText('session-main');
+
+  fireEvent.click(screen.getByTitle('trash main'));
+
+  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledTimes(2));
+  expect(mocks.trashWorktree).toHaveBeenLastCalledWith('depot', 'main', true);
+});
+
+test('declining the allow-dirty confirm leaves the worktree alone', async () => {
+  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dirty_worktree' }));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true).mockReturnValueOnce(false);
+  render(<App />);
+  await screen.findByText('session-main');
+
+  fireEvent.click(screen.getByTitle('trash main'));
+
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
+});
+
+test('a running dev app blocks trash with a readable message', async () => {
+  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dev_app_running' }));
+  render(<App />);
+  await screen.findByText('session-main');
+
+  fireEvent.click(screen.getByTitle('trash main'));
+
+  expect(await screen.findByText(/dev app is still running/)).toBeTruthy();
+  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
+});
+
+test('a /session/<id> deep link opens its terminal once the tree resolves', async () => {
+  window.history.replaceState({}, '', '/session/session-1');
+  render(<App />);
+
+  const pane = await screen.findByTestId('terminal-pane');
+  expect(within(pane).getByText('session-main')).toBeTruthy();
+  expect(window.location.pathname).toBe('/');
+  expect(mocks.launchSession).not.toHaveBeenCalled();
+});
+
+test('a deep link evicts the oldest restored pane when the layout is full', async () => {
+  const other: SessionNode = { ...session, id: 'session-9', tmux_session: 'session-nine' };
+  mocks.fetchTree.mockResolvedValue({
+    ...tree,
+    projects: [
+      {
+        ...tree.projects[0]!,
+        worktrees: [{ ...tree.projects[0]!.worktrees[0]!, sessions: [session, other] }],
+      },
+    ],
+  });
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'session-nine', title: 'nine', session: 'session-nine' },
+      { kind: 'diff', id: 'diff:depot/main', title: 'd', project: 'depot', worktree: 'main' },
+      { kind: 'markdown', id: 'file:depot/main', title: 'f', project: 'depot', worktree: 'main' },
+    ]),
+  );
+  window.history.replaceState({}, '', '/session/session-1');
+  render(<App />);
+
+  await screen.findByTestId('diff-pane');
+  await waitFor(() => {
+    const panes = screen.getAllByTestId('terminal-pane');
+    expect(panes).toHaveLength(1);
+    expect(within(panes[0]!).getByText('session-main')).toBeTruthy();
+  });
+  expect(screen.getByTestId('markdown-pane')).toBeTruthy();
+});
+
+test('exhausted event retries surface an offline banner whose reconnect refetches', async () => {
+  eventsMock.status = 'offline';
+  render(<App />);
+  await screen.findByText('session-main');
+
+  expect(screen.getByText(/tree may be stale/)).toBeTruthy();
+  const fetches = mocks.fetchTree.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+
+  expect(eventsMock.reconnect).toHaveBeenCalled();
+  expect(mocks.fetchTree.mock.calls.length).toBeGreaterThan(fetches);
+});
+
+test('the sidebar refresh control refetches the tree on demand', async () => {
+  render(<App />);
+  await screen.findByText('session-main');
+
+  const fetches = mocks.fetchTree.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh tree' }));
+
+  expect(mocks.fetchTree.mock.calls.length).toBeGreaterThan(fetches);
 });
 
 test('project registration offers a dev command but no setup command', async () => {

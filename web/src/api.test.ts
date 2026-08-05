@@ -60,6 +60,7 @@ test('worktree creation and trash use canonical routes', async () => {
 
   await createWorktree('depot', 'feat/thing', 'main');
   await trashWorktree('depot', 'thing');
+  await trashWorktree('depot', 'thing', true);
 
   expect(fetch).toHaveBeenNthCalledWith(1, '/api/worktrees', {
     method: 'POST',
@@ -71,6 +72,41 @@ test('worktree creation and trash use canonical routes', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ confirmed: true, allow_dirty: false }),
   });
+  // the allow-dirty retry must reach the wire, not just the mock seam
+  expect(fetch).toHaveBeenNthCalledWith(3, '/api/worktrees/depot/thing/trash', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmed: true, allow_dirty: true }),
+  });
+});
+
+test('a 409 with a typed detail surfaces the conflict code on the error', async () => {
+  const detail = { code: 'dirty_worktree', dirty: true, message: 'worktree is dirty' };
+  const fetch = vi.fn().mockResolvedValue({
+    ok: false,
+    status: 409,
+    text: async () => JSON.stringify({ detail }),
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  const error = await trashWorktree('depot', 'main').catch((cause: unknown) => cause);
+
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error & { detail?: unknown }).detail).toEqual(detail);
+  expect(String(error)).toContain('dirty_worktree');
+});
+
+test('a 409 with a plain string detail falls back to a readable error', async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    ok: false,
+    status: 409,
+    text: async () => JSON.stringify({ detail: 'dev server is running' }),
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  const error = await stopDevApp('depot', 'main').catch((cause: unknown) => cause);
+
+  expect(String(error)).toContain('409 dev server is running');
 });
 
 test('session close, dev lifecycle, diff, and file reads use operational endpoints', async () => {

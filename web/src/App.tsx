@@ -9,9 +9,12 @@ import {
   stopDevApp,
   trashWorktree,
   type AddProjectInput,
+  type ConflictDetail,
   type DevConflict,
   type Tree as TreeData,
 } from './api.ts';
+import { sessionIdFromPath } from './deeplink.ts';
+import { sessionTitle } from './sessionTitle.ts';
 import { AddProjectForm } from './components/AddProjectForm.tsx';
 import { Dashboard } from './components/Dashboard.tsx';
 import { PaneGrid } from './components/PaneGrid.tsx';
@@ -26,14 +29,13 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [selected, setSelected] = useState<{ project: string; worktree: string } | null>(null);
-  const [loadingSelection, setLoadingSelection] = useState(false);
   const updateReady = useSyncExternalStore(
     subscribeDepotUpdates,
     isDepotUpdateReady,
     isDepotUpdateReady,
   );
   const layoutHydrated = useRef(false);
-  const { panes, toggle, open, close, replace } = usePanes();
+  const { panes, toggle, open, openEvicting, close, replace } = usePanes();
   const [mobileView, setMobileView] = useState<'tree' | 'navigator' | 'worktree' | 'panes'>('tree');
   const [mainSurface, setMainSurface] = useState<'dashboard' | 'worktree' | 'panes'>('dashboard');
 
@@ -47,7 +49,7 @@ export function App() {
   }, []);
 
   useEffect(refresh, [refresh]);
-  useEvents(refresh);
+  const events = useEvents(refresh);
 
   const togglePane = useCallback(
     (pane: Pane) => {
@@ -141,16 +143,46 @@ export function App() {
     (project: string, worktree: string, launcher: string) => {
       launchSession(project, worktree, launcher)
         .then((session) => {
-          openTerminal(
-            session.tmux_session,
-            `${session.launcher || session.kind} · ${session.tmux_session}`,
-          );
+          openTerminal(session.tmux_session, sessionTitle(session));
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
     },
     [openTerminal, refresh],
   );
+
+  // Deep link: read /session/<id> once on load, then clean the URL so a refresh doesn't re-fire.
+  const pendingSessionId = useRef<string | null>(null);
+  useEffect(() => {
+    const id = sessionIdFromPath(window.location.pathname);
+    if (id) {
+      pendingSessionId.current = id;
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
+
+  // Open the deep-linked session once the tree is known (id → tmux session). Unknown ids (a
+  // closed session) resolve to nothing and are dropped. Evicting open: the restored layout can
+  // already fill the pane cap, and a followed link must not be silently dropped.
+  useEffect(() => {
+    const id = pendingSessionId.current;
+    if (!id || !tree) return;
+    pendingSessionId.current = null; // one shot: an unknown/closed id is dropped, not re-scanned
+    const session = tree.projects
+      .flatMap((project) => project.worktrees)
+      .flatMap((worktree) => worktree.sessions)
+      .concat(tree.unassigned_sessions)
+      .find((candidate) => candidate.id === id);
+    if (!session) return;
+    openEvicting({
+      kind: 'terminal',
+      id: session.tmux_session,
+      title: sessionTitle(session),
+      session: session.tmux_session,
+    });
+    setMainSurface('panes');
+    setMobileView('panes');
+  }, [tree, openEvicting]);
 
   const handleCloseSession = useCallback(
     (sessionId: string) => {
@@ -174,7 +206,6 @@ export function App() {
 
   const handleSelectWorktree = useCallback((project: string, worktree: string) => {
     setSelected({ project, worktree });
-    setLoadingSelection(false);
     setMainSurface('worktree');
     setMobileView('worktree');
   }, []);
@@ -252,15 +283,39 @@ export function App() {
           .find((candidate) => candidate.name === project)
           ?.worktrees.find((candidate) => candidate.name === worktree)
           ?.sessions.map((session) => session.tmux_session) ?? [];
+      const onTrashed = () => {
+        sessions.forEach(close);
+        setSelected(null);
+        setMainSurface('dashboard');
+        setMobileView('tree');
+        refresh();
+      };
+      const conflictMessage = (cause: unknown) => {
+        const detail = (cause as { detail?: ConflictDetail }).detail;
+        return detail?.code === 'dev_app_running'
+          ? `Cannot trash "${worktree}": its dev app is still running — stop it first.`
+          : String(cause);
+      };
       trashWorktree(project, worktree)
-        .then(() => {
-          sessions.forEach(close);
-          setSelected(null);
-          setMainSurface('dashboard');
-          setMobileView('tree');
-          refresh();
-        })
-        .catch((cause: unknown) => setError(String(cause)));
+        .then(onTrashed)
+        .catch((cause: unknown) => {
+          const detail = (cause as { detail?: ConflictDetail }).detail;
+          if (detail?.code === 'dirty_worktree') {
+            if (
+              window.confirm(
+                `"${worktree}" has uncommitted changes. Trash it anyway and discard them?`,
+              )
+            ) {
+              // The same conflict mapping applies on retry: a dev app can start while the
+              // confirm dialog sits open.
+              trashWorktree(project, worktree, true)
+                .then(onTrashed)
+                .catch((next: unknown) => setError(conflictMessage(next)));
+            }
+          } else {
+            setError(conflictMessage(cause));
+          }
+        });
     },
     [close, refresh, tree],
   );
@@ -332,10 +387,31 @@ export function App() {
       <aside className="sidebar">
         <div className="sidebar-heading">
           <h1 className="brand">depot</h1>
+          <button
+            className="refresh-tree"
+            title="Refresh tree"
+            aria-label="Refresh tree"
+            onClick={refresh}
+          >
+            ↻
+          </button>
           <button className="add-project" onClick={() => setAddingProject(true)}>
             Add project
           </button>
         </div>
+        {events.status === 'offline' ? (
+          <div className="events-offline" role="status">
+            <span>Live updates disconnected — the tree may be stale.</span>
+            <button
+              onClick={() => {
+                events.reconnect();
+                refresh();
+              }}
+            >
+              Reconnect
+            </button>
+          </div>
+        ) : null}
         {error ? <p className="error">{error}</p> : null}
         {addingProject ? (
           <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
@@ -407,7 +483,6 @@ export function App() {
             worktree={selectedNode}
             tree={tree ?? { projects: [], unassigned_sessions: [], launchers: [] }}
             openSessions={openSessions}
-            loading={loadingSelection}
             onOpenSession={openTerminal}
             onLaunch={(launcher) => handleLaunch(selected.project, selected.worktree, launcher)}
             onStartDev={() => handleStartDev(selected.project, selected.worktree)}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { SessionNode, Tree as TreeData, WorktreeNode } from '../api.ts';
+import type { Tree as TreeData, WorktreeNode } from '../api.ts';
+import { sessionTitle } from '../sessionTitle.ts';
 import { LaunchForm } from './LaunchForm.tsx';
 
 interface WorktreeOverviewProps {
@@ -7,7 +8,6 @@ interface WorktreeOverviewProps {
   worktree: WorktreeNode;
   tree: TreeData;
   openSessions: ReadonlySet<string>;
-  loading: boolean;
   onOpenSession: (session: string, title: string) => void;
   onLaunch: (launcher: string) => void;
   onStartDev: () => void;
@@ -17,16 +17,11 @@ interface WorktreeOverviewProps {
   onOpenMarkdown: () => void;
 }
 
-function sessionTitle(session: SessionNode) {
-  return `${session.provider ?? session.launcher ?? session.kind} · ${session.tmux_session}`;
-}
-
 export function WorktreeOverview({
   project,
   worktree,
   tree,
   openSessions,
-  loading,
   onOpenSession,
   onLaunch,
   onStartDev,
@@ -36,7 +31,6 @@ export function WorktreeOverview({
   onOpenMarkdown,
 }: WorktreeOverviewProps) {
   const [launching, setLaunching] = useState(false);
-  if (loading) return <main className="workspace-overview loading">Loading worktree…</main>;
 
   return (
     <main className="workspace-overview">

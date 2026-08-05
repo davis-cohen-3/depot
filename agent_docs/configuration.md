@@ -16,6 +16,38 @@ Depot does not inspect commands, substitute `{prompt}`, resolve `launch: auto`, 
 or add provider-specific environment. Session launch requests contain only project, worktree, and
 launcher; the user types into the attached terminal.
 
+### Migrating `profiles:` to `launchers:`
+
+Pre-cutover registries declared `profiles:`; the control plane reads only `launchers:` and never
+reads `profiles:`. A registry with `profiles:` and no `launchers:` still boots — tree, files,
+diffs, and dev apps work — but the launch picker is empty, and the daemon logs a startup warning
+pointing here. To migrate:
+
+1. Rename the top-level `profiles:` map to `launchers:`.
+2. Replace `launch: auto` with the real command. Depot never probes provider executables, so
+   every command must be explicit (`claude`, `codex`, `zsh`, …).
+3. Drop retired keys such as `seed_via`; add `kind: terminal` for plain shells (the default is
+   `agent`) and an optional `provider:` display label.
+
+```yaml
+# before
+profiles:
+  claude:
+    launch: auto
+    seed_via: arg
+  shell:
+    launch: zsh
+
+# after
+launchers:
+  claude:
+    launch: claude
+    provider: claude
+  shell:
+    launch: zsh
+    kind: terminal
+```
+
 ## `projects:`
 
 Each project has:

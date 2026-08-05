@@ -57,6 +57,16 @@ export interface DevConflict {
   worktree?: string;
 }
 
+export interface ConflictDetail {
+  code?: string;
+  reason?: string;
+  message?: string;
+  project?: string;
+  worktree?: string;
+  session?: string;
+  dirty?: boolean;
+}
+
 export interface DiffLine {
   kind: 'context' | 'add' | 'del';
   content: string;
@@ -114,10 +124,31 @@ async function post(url: string, body?: object): Promise<Response> {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (response.status === 409) throw await conflictError(url, response);
   if (!response.ok) {
     throw new Error(`${url} failed: ${response.status} ${await response.text()}`);
   }
   return response;
+}
+
+// A 409 carries a typed `detail` the UI can branch on (mirroring startDevApp's conflict shape);
+// anything unparseable falls back to a plain error string.
+async function conflictError(url: string, response: Response): Promise<Error> {
+  const text = await response.text();
+  try {
+    const detail = (JSON.parse(text) as { detail?: ConflictDetail | string }).detail;
+    if (detail && typeof detail === 'object') {
+      const error = new Error(
+        `${url} conflict: ${detail.code ?? detail.reason ?? 'conflict'}`,
+      ) as Error & { detail: ConflictDetail };
+      error.detail = detail;
+      return error;
+    }
+    if (typeof detail === 'string') return new Error(`${url} failed: 409 ${detail}`);
+  } catch {
+    // not JSON — fall through to the raw body
+  }
+  return new Error(`${url} failed: 409 ${text}`);
 }
 
 export async function fetchTree(): Promise<Tree> {

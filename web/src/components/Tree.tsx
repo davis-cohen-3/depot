@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SessionNode, Tree as TreeData, WorktreeNode } from '../api.ts';
+import { sessionTitle } from '../sessionTitle.ts';
 import { LaunchForm } from './LaunchForm.tsx';
 
 interface TreeProps {
@@ -15,10 +16,6 @@ interface TreeProps {
   onStopDev: (project: string, worktree: string) => void;
   onOpenDiff: (project: string, worktree: string) => void;
   onOpenMarkdown: (project: string, worktree: string) => void;
-}
-
-function sessionTitle(session: SessionNode): string {
-  return `${session.provider ?? session.launcher ?? session.kind} · ${session.tmux_session}`;
 }
 
 function SessionRow({

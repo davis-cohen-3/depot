@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
-from depot.config import Project, load_launchers, load_projects
+from depot.config import Project, launcher_migration_warning, load_launchers, load_projects
 from depot.daemon import artifacts, confine, dev_servers, diff, tmux
 from depot.daemon.bridge import PtyBridge
 from depot.daemon.env import DaemonEnv, resolve_env
@@ -71,13 +71,7 @@ class TrashRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirmed: bool = False
-    # Accept the shorter spelling for clients that use the natural confirmation verb.
-    confirm: bool | None = None
     allow_dirty: bool = False
-
-    @property
-    def is_confirmed(self) -> bool:
-        return self.confirmed or self.confirm is True
 
 
 def create_app(
@@ -121,24 +115,18 @@ def create_app(
             raise HTTPException(404, f"unknown worktree {name!r}")
         return worktree
 
-    def assert_owned_session(session: Session) -> None:
-        if not tmux.has_session(env.socket, session.tmux_session):
-            return
+    def owns_session(session: Session) -> bool:
         tag = tmux.get_session_option(env.socket, session.tmux_session, tmux.SESSION_TAG)
         legacy_tag = tmux.get_session_option(env.socket, session.tmux_session, "@depot_chat_id")
-        if tag != session.id and legacy_tag != session.id:
-            raise HTTPException(
-                409,
-                detail={
-                    "code": "session_ownership_uncertain",
-                    "session_id": session.id,
-                    "tmux_session": session.tmux_session,
-                },
-            )
+        return tag == session.id or legacy_tag == session.id
 
     def kill_owned_session(session: Session) -> None:
-        assert_owned_session(session)
+        # Kill only a session provably this record's (tag match). A mismatched or absent tag is
+        # a name collision Depot does not own: skip the kill and let the metadata operation
+        # proceed — a stale tag must never wedge close or trash.
         if not tmux.has_session(env.socket, session.tmux_session):
+            return
+        if not owns_session(session):
             return
         tmux.kill_session(env.socket, session.tmux_session)
         if tmux.has_session(env.socket, session.tmux_session):
@@ -147,6 +135,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         env.state_dir.mkdir(parents=True, exist_ok=True)
+        warning = launcher_migration_warning(registry_path)
+        if warning:
+            logging.getLogger(__name__).warning(warning)
         tmux.ensure_server(env.socket)
         for option, value in SERVER_OPTIONS:
             tmux.set_global_option(env.socket, option, value)
@@ -269,7 +260,7 @@ def create_app(
     async def trash_worktree(
         project: str, worktree: str, body: TrashRequest = TrashRequest()
     ) -> dict[str, bool]:
-        if not body.is_confirmed:
+        if not body.confirmed:
             raise HTTPException(
                 409,
                 detail={"code": "confirmation_required", "project": project, "worktree": worktree},
@@ -296,10 +287,7 @@ def create_app(
                     },
                 )
             manifest = store()
-            sessions = manifest.sessions_for(project, worktree)
-            for session in sessions:
-                assert_owned_session(session)
-            for session in sessions:
+            for session in manifest.sessions_for(project, worktree):
                 kill_owned_session(session)
             ok, message = worktrees.force_remove_worktree(configured, target)
             if not ok:
@@ -307,7 +295,10 @@ def create_app(
             manifest.delete_sessions_for(project, worktree)
 
         async with lock_for(worktree_locks, project, worktree):
-            await asyncio.to_thread(blocking)
+            # Dev-app starts hold only dev_locks[project]; take it too so one cannot slip in
+            # between the dev_session_live check and the force-remove.
+            async with dev_lock_for(project):
+                await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return {"ok": True}
 
@@ -387,8 +378,10 @@ def create_app(
     @app.post("/api/dev-apps/{project}/{worktree}/stop")
     async def stop_dev_app(project: str, worktree: str) -> dict[str, bool]:
         def blocking() -> None:
-            configured = project_or_404(project)
-            worktree_or_404(configured, worktree)
+            project_or_404(project)
+            # No worktree gate: the checkout may already be deleted (e.g. a manual
+            # `git worktree remove --force`) while its dev session lives on holding the port —
+            # stop must still work. The DEV_TAG check below is the only guard that matters.
             session = tmux.dev_session_name(project, worktree)
             if tmux.get_session_option(env.socket, session, tmux.DEV_TAG) is not None:
                 tmux.kill_session(env.socket, session)
@@ -427,12 +420,14 @@ def create_app(
             return
         await ws.accept()
         viewer = f"view-{uuid.uuid4().hex[:8]}"
-        await asyncio.to_thread(tmux.new_viewer_session, env.socket, viewer, target)
         bridge = PtyBridge(
             ["tmux", "-L", env.socket, "attach", "-t", viewer],
             env={**os.environ, "TERM": "xterm-256color"},
         )
         try:
+            # Inside the cleanup scope: a viewer-creation failure (e.g. a wedged tmux server
+            # timing out) must not leak a view-* session past the finally below.
+            await asyncio.to_thread(tmux.new_viewer_session, env.socket, viewer, target)
             if not await asyncio.to_thread(_viewable, env.socket, target):
                 await ws.close(code=1008)
                 return
