@@ -240,7 +240,10 @@ def create_app(
         def blocking() -> dict[str, object]:
             if (project.worktree_root / name).exists():
                 raise HTTPException(409, f"worktree {name!r} already exists")
-            ok, message = worktrees.add_worktree(project, body.branch, base=body.base)
+            # Buffered on purpose: the request returns only after setup_cmd finishes, so
+            # npm-heavy projects hold the spinner for minutes. Streaming setup runs were
+            # deleted with the old harness; restoring them is a spec-level follow-up.
+            ok, message = worktrees.create_worktree(project, body.branch, base=body.base)
             if not ok:
                 raise HTTPException(502, message)
             return {
@@ -289,7 +292,7 @@ def create_app(
             manifest = store()
             for session in manifest.sessions_for(project, worktree):
                 kill_owned_session(session)
-            ok, message = worktrees.force_remove_worktree(configured, target)
+            ok, message = worktrees.remove_worktree(configured, target)
             if not ok:
                 raise HTTPException(502, f"trash aborted: {message}")
             manifest.delete_sessions_for(project, worktree)

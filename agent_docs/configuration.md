@@ -54,12 +54,15 @@ Each project has:
 
 - `repo`: canonical Git checkout;
 - `worktree_root`: directory containing managed Git worktrees;
+- `setup_cmd`: optional shell command run buffered in a fresh worktree after `git worktree add`
+  (600s budget; a nonzero exit fails the create). Runs with `DEPOT_ROOT_PATH` and
+  `DEPOT_WORKSPACE_NAME` exported;
 - `dev_cmd`: optional opaque command for an explicitly started dev application;
+- `archive_cmd`: optional shell command run in the worktree before trash. It MUST succeed —
+  a nonzero exit or 120s timeout aborts the removal, because a failed save must never precede
+  `git worktree remove --force`. Runs with the setup env plus `DEPOT_PORT` re-derived from the
+  deterministic seed, so scripts can scope external cleanup (tunnels, MCP registrations);
 - `single_instance`: default `true`, limiting one dev app per project.
-
-Legacy `setup_cmd` and `archive_cmd` values are ignored by the active model and are never executed
-or returned to the browser. Worktree creation is Git-only; trash is a confirmed guarded Git
-operation with no archive hook.
 
 ## Environment
 

@@ -522,3 +522,58 @@ def test_websocket_handshake_with_foreign_origin_is_rejected(tmp_path: Path) -> 
         "/ws/echo", headers={"Origin": f"http://localhost:{env.port}", **host}
     ) as ws:
         assert ws.receive_text() == "hi"
+
+
+def test_trash_aborts_when_archive_cmd_fails_and_worktree_survives(fixture, tmp_path) -> None:
+    env, registry, root = fixture
+    data = yaml.safe_load(registry.read_text())
+    data["projects"]["depot"]["archive_cmd"] = "exit 7"
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        response = client.post(
+            "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+        )
+
+    assert response.status_code == 502
+    assert "archive_cmd failed" in response.json()["detail"]
+    assert (root / "main").exists()
+
+
+def test_trash_runs_archive_hook_before_removal(fixture, tmp_path) -> None:
+    env, registry, root = fixture
+    marker = tmp_path / "archived"
+    data = yaml.safe_load(registry.read_text())
+    data["projects"]["depot"]["archive_cmd"] = f"touch {marker}"
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        response = client.post(
+            "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+        )
+
+    assert response.status_code == 200
+    assert marker.exists()
+    assert not (root / "main").exists()
+
+
+def test_create_worktree_route_runs_buffered_setup(fixture, tmp_path) -> None:
+    env, registry, root = fixture
+    marker = tmp_path / "setup-ran"
+    data = yaml.safe_load(registry.read_text())
+    data["projects"]["depot"]["setup_cmd"] = f"touch {marker}"
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        response = client.post(
+            "/api/worktrees",
+            json={"project": "depot", "branch": "feat/hooked", "base": "HEAD"},
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 201
+    assert marker.exists()
+    assert (root / "hooked").is_dir()

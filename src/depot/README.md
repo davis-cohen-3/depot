@@ -5,7 +5,7 @@ tagged tmux sessions, read-only files/diffs, and persistent dev applications int
 
 - `config.py` — frozen `Project` and opaque `LaunchPreset` values from the machine-local YAML;
 - `project_registry.py` — the atomic writer for project registration;
-- `worktrees.py` — Git discovery, branch validation, Git-only creation, and guarded removal;
+- `worktrees.py` — Git discovery, branch validation, creation with buffered setup_cmd, and guarded removal (archive_cmd must succeed before force-remove);
 - `daemon/app.py` — canonical HTTP/WebSocket routes and Origin/Host guard integration;
 - `daemon/store.py` — minimal SQLite session registry using the legacy `chats` table as a safe
   migration substrate;

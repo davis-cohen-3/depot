@@ -26,19 +26,19 @@ def test_example_registry_parses_projects() -> None:
     ]
 
 
-def test_project_model_keeps_only_operational_fields() -> None:
+def test_project_model_carries_lifecycle_hooks() -> None:
     project = Project.from_dict(
         "x",
         {
             "repo": "~/r",
             "worktree_root": "~/w",
-            "setup_cmd": "touch should-not-run",
-            "archive_cmd": "touch should-not-run",
+            "setup_cmd": "./setup.sh",
+            "archive_cmd": "./archive.sh",
         },
     )
     assert project.dev_cmd is None
-    assert not hasattr(project, "setup_cmd")
-    assert not hasattr(project, "archive_cmd")
+    assert project.setup_cmd == "./setup.sh"
+    assert project.archive_cmd == "./archive.sh"
     assert project.single_instance is True
 
 

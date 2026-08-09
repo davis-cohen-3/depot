@@ -6,14 +6,22 @@ from pathlib import Path
 import pytest
 
 from depot.config import Project
-from depot.worktrees import add_worktree, discover, remove_worktree, validate_branch_name
+from depot.ports import seed_port
+from depot.worktrees import (
+    add_worktree,
+    create_worktree,
+    discover,
+    remove_worktree,
+    setup_env,
+    validate_branch_name,
+)
 
 
 def git(*args: str) -> None:
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
-def make_project(tmp_path: Path) -> Project:
+def make_project(tmp_path: Path, **fields: str) -> Project:
     repo = tmp_path / "repo"
     repo.mkdir()
     git("init", "-q", "-b", "main", str(repo))
@@ -37,7 +45,7 @@ def make_project(tmp_path: Path) -> Project:
     git("-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main")
     root = tmp_path / "worktrees"
     root.mkdir()
-    return Project("depot", repo, root)
+    return Project("depot", repo, root, **fields)
 
 
 @pytest.mark.parametrize("name", ["main", "feat/x", "release-1.2.3", "fix/bug_42"])
@@ -113,12 +121,124 @@ def test_add_worktree_uses_fresh_origin_base(tmp_path: Path) -> None:
     assert created_head == remote_head
 
 
-def test_remove_worktree_is_direct_and_has_no_archive_hook(tmp_path: Path) -> None:
-    project = make_project(tmp_path)
-    assert add_worktree(project, "feat/remove")[0] is True
-    worktree = next(item for item in discover(project) if item.name == "remove")
+def test_add_worktree_never_runs_setup(tmp_path: Path) -> None:
+    marker = tmp_path / "setup-ran"
+    project = make_project(tmp_path, setup_cmd=f"touch {marker}")
 
-    ok, _ = remove_worktree(project, worktree)
+    ok, _ = add_worktree(project, "feat/thing")
 
     assert ok is True
-    assert not worktree.path.exists()
+    assert marker.exists() is False
+
+
+def test_create_worktree_runs_setup_buffered(tmp_path: Path) -> None:
+    project = make_project(tmp_path, setup_cmd="echo setup-output && touch setup-ran")
+
+    ok, output = create_worktree(project, "feat/thing")
+
+    assert ok is True
+    assert "setup-output" in output
+    assert (project.worktree_root / "thing" / "setup-ran").exists()
+
+
+def test_create_worktree_reports_setup_failure(tmp_path: Path) -> None:
+    project = make_project(tmp_path, setup_cmd="echo boom >&2; exit 3")
+
+    ok, output = create_worktree(project, "feat/thing")
+
+    assert ok is False
+    assert "boom" in output
+
+
+def test_setup_env_carries_harness_travel_contract(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+
+    env = setup_env(project, "thing")
+
+    assert env["DEPOT_ROOT_PATH"] == str(project.repo)
+    assert env["DEPOT_WORKSPACE_NAME"] == "thing"
+
+
+def add_feat(project: Project):
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(project.repo),
+            "worktree",
+            "add",
+            str(project.worktree_root / "feat"),
+            "-b",
+            "feat",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return next(item for item in discover(project) if item.name == "feat")
+
+
+def test_remove_worktree_aborts_when_archive_cmd_fails(tmp_path: Path) -> None:
+    project = make_project(tmp_path, archive_cmd="exit 7")
+    wt = add_feat(project)
+
+    ok, message = remove_worktree(project, wt)
+
+    assert ok is False
+    assert "archive_cmd failed" in message
+    assert (project.worktree_root / "feat").exists()
+
+
+def test_remove_worktree_runs_archive_then_removes(tmp_path: Path) -> None:
+    marker = tmp_path / "archived"
+    project = make_project(tmp_path, archive_cmd=f"touch {marker}")
+    wt = add_feat(project)
+
+    ok, _ = remove_worktree(project, wt)
+
+    assert ok is True
+    assert marker.exists()
+    assert (project.worktree_root / "feat").exists() is False
+
+
+def test_remove_worktree_aborts_when_archive_cmd_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(tmp_path, archive_cmd="sleep 1")
+    wt = add_feat(project)
+    import depot.worktrees as wt_mod
+
+    real_run = subprocess.run
+
+    def fake_run(args, **kwargs):
+        if kwargs.get("shell"):
+            raise subprocess.TimeoutExpired(cmd=args, timeout=120)
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(wt_mod.subprocess, "run", fake_run)
+
+    ok, message = remove_worktree(project, wt)
+
+    assert ok is False
+    assert "timed out" in message
+    assert (project.worktree_root / "feat").exists()
+
+
+def test_remove_worktree_with_no_archive_cmd_removes_directly(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    wt = add_feat(project)
+
+    ok, _ = remove_worktree(project, wt)
+
+    assert ok is True
+    assert (project.worktree_root / "feat").exists() is False
+
+
+def test_archive_hook_rederives_the_seeded_depot_port(tmp_path: Path) -> None:
+    captured = tmp_path / "captured-port"
+    project = make_project(tmp_path, archive_cmd=f'echo "$DEPOT_PORT" > {captured}')
+    wt = add_feat(project)
+
+    ok, _ = remove_worktree(project, wt)
+
+    assert ok is True
+    assert captured.read_text().strip() == str(seed_port("depot", "feat"))

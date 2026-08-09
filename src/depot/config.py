@@ -16,7 +16,9 @@ class Project:
     name: str
     repo: Path
     worktree_root: Path
+    setup_cmd: str | None = None
     dev_cmd: str | None = None
+    archive_cmd: str | None = None
     single_instance: bool = True
 
     @classmethod
@@ -25,7 +27,9 @@ class Project:
             name=name,
             repo=Path(data["repo"]).expanduser(),
             worktree_root=Path(data["worktree_root"]).expanduser(),
+            setup_cmd=data.get("setup_cmd"),
             dev_cmd=data.get("dev_cmd"),
+            archive_cmd=data.get("archive_cmd"),
             single_instance=bool(data.get("single_instance", True)),
         )
 
@@ -101,7 +105,9 @@ def launcher_migration_warning(config_path: Path = DEFAULT_CONFIG_PATH) -> str |
 
 
 _KNOWN_TOP_LEVEL_KEYS = frozenset({"launchers", "projects"})
-_KNOWN_PROJECT_KEYS = frozenset({"repo", "worktree_root", "dev_cmd", "single_instance"})
+_KNOWN_PROJECT_KEYS = frozenset(
+    {"repo", "worktree_root", "setup_cmd", "dev_cmd", "archive_cmd", "single_instance"}
+)
 _KNOWN_LAUNCHER_KEYS = frozenset({"launch", "provider", "kind"})
 
 

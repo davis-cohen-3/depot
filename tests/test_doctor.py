@@ -164,7 +164,7 @@ def test_ignored_registry_keys_are_warned(tmp_path: Path) -> None:
         "profiles:\n  old: {launch: x}\n"
         "launchers:\n  shell:\n    launch: zsh\n    kind: terminal\n    seed_via: arg\n"
         "projects:\n  demo:\n    repo: /tmp/demo\n    worktree_root: /tmp/wt\n"
-        "    setup_cmd: ./setup.sh\n    archive_cmd: ./archive.sh\n"
+        "    notify_cmd: ./notify.sh\n    color: teal\n"
     )
 
     report = inspect_installation(
@@ -174,7 +174,7 @@ def test_ignored_registry_keys_are_warned(tmp_path: Path) -> None:
     text = "\n".join(report.warnings)
     assert "profiles" in text
     assert "seed_via" in text
-    assert "archive_cmd" in text and "setup_cmd" in text
+    assert "notify_cmd" in text and "color" in text
     assert report.faults == ()
 
 

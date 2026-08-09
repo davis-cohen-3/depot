@@ -53,19 +53,26 @@ def test_add_local_persists_project_and_dev_app_configuration(tmp_path: Path) ->
     }
 
 
-def test_legacy_setup_and_archive_fields_are_not_persisted(tmp_path: Path) -> None:
+def test_lifecycle_hooks_are_persisted_when_given_and_omitted_when_absent(tmp_path: Path) -> None:
     config = tmp_path / "projects.yaml"
     config.write_text("projects: {}\n")
-    repo = make_repo(tmp_path / "repo")
+    bare_repo = make_repo(tmp_path / "bare")
+    hooked_repo = make_repo(tmp_path / "hooked")
+    service = ProjectRegistryService(config_path=config, home=tmp_path)
 
-    project = ProjectRegistryService(config_path=config, home=tmp_path).add_local(
-        name="depot", repo=repo
+    bare = service.add_local(name="bare", repo=bare_repo)
+    hooked = service.add_local(
+        name="hooked", repo=hooked_repo, setup_cmd="./setup.sh", archive_cmd="./archive.sh"
     )
 
-    assert project.dev_cmd is None
-    persisted = yaml.safe_load(config.read_text())["projects"]["depot"]
-    assert "setup_cmd" not in persisted
-    assert "archive_cmd" not in persisted
+    persisted = yaml.safe_load(config.read_text())["projects"]
+    assert bare.setup_cmd is None
+    assert "setup_cmd" not in persisted["bare"]
+    assert "archive_cmd" not in persisted["bare"]
+    assert hooked.setup_cmd == "./setup.sh"
+    assert hooked.archive_cmd == "./archive.sh"
+    assert persisted["hooked"]["setup_cmd"] == "./setup.sh"
+    assert persisted["hooked"]["archive_cmd"] == "./archive.sh"
 
 
 def test_duplicate_and_invalid_project_names_are_rejected_without_mutation(tmp_path: Path) -> None:

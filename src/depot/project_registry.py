@@ -42,7 +42,9 @@ class AddProjectInput(BaseModel):
         Field(discriminator="kind"),
     ]
     worktree_root: Path | None = None
+    setup_cmd: str | None = None
     dev_cmd: str | None = None
+    archive_cmd: str | None = None
     single_instance: bool = True
 
 
@@ -110,7 +112,9 @@ class ProjectRegistryService:
                 name=request.name,
                 repo=request.source.path,
                 worktree_root=request.worktree_root,
+                setup_cmd=request.setup_cmd,
                 dev_cmd=request.dev_cmd,
+                archive_cmd=request.archive_cmd,
                 single_instance=request.single_instance,
             )
         return self.add_github(
@@ -118,7 +122,9 @@ class ProjectRegistryService:
             name=request.name,
             destination=request.source.destination,
             worktree_root=request.worktree_root,
+            setup_cmd=request.setup_cmd,
             dev_cmd=request.dev_cmd,
+            archive_cmd=request.archive_cmd,
             single_instance=request.single_instance,
         )
 
@@ -129,7 +135,9 @@ class ProjectRegistryService:
         name: str,
         destination: Path,
         worktree_root: Path | None = None,
+        setup_cmd: str | None = None,
         dev_cmd: str | None = None,
+        archive_cmd: str | None = None,
         single_instance: bool = True,
     ) -> Project:
         self._require_available_name(name)
@@ -157,7 +165,9 @@ class ProjectRegistryService:
             name=name,
             repo=resolved_destination,
             worktree_root=worktree_root,
+            setup_cmd=setup_cmd,
             dev_cmd=dev_cmd,
+            archive_cmd=archive_cmd,
             single_instance=single_instance,
         )
 
@@ -167,7 +177,9 @@ class ProjectRegistryService:
         name: str,
         repo: Path,
         worktree_root: Path | None = None,
+        setup_cmd: str | None = None,
         dev_cmd: str | None = None,
+        archive_cmd: str | None = None,
         single_instance: bool = True,
     ) -> Project:
         self._validate_name(name)
@@ -202,15 +214,21 @@ class ProjectRegistryService:
                 "worktree_root": str(resolved_worktree_root),
                 "single_instance": single_instance,
             }
+            if setup_cmd is not None:
+                configured["setup_cmd"] = setup_cmd
             if dev_cmd is not None:
                 configured["dev_cmd"] = dev_cmd
+            if archive_cmd is not None:
+                configured["archive_cmd"] = archive_cmd
             projects[name] = configured
             _atomic_write(self.config_path, yaml.safe_dump(raw, sort_keys=False))
         return Project(
             name=name,
             repo=resolved_repo,
             worktree_root=resolved_worktree_root,
+            setup_cmd=setup_cmd,
             dev_cmd=dev_cmd,
+            archive_cmd=archive_cmd,
             single_instance=single_instance,
         )
 
@@ -220,6 +238,8 @@ def project_data(project: Project) -> dict[str, object]:
         "name": project.name,
         "repo": str(project.repo),
         "worktree_root": str(project.worktree_root),
+        "setup_cmd": project.setup_cmd,
         "dev_cmd": project.dev_cmd,
+        "archive_cmd": project.archive_cmd,
         "single_instance": project.single_instance,
     }

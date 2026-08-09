@@ -1,13 +1,15 @@
-"""Git worktree discovery and guarded Git-only lifecycle operations."""
+"""Git worktree discovery and guarded lifecycle operations (setup/archive hooks)."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from depot.config import Project
+from depot.ports import seed_port
 
 _NAME_RE = re.compile(r"[A-Za-z0-9._/-]+")
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
@@ -146,11 +148,68 @@ def add_worktree(project: Project, branch: str, *, base: str = "origin/main") ->
     return True, add.stdout.strip()
 
 
+def setup_env(project: Project, workspace_name: str) -> dict[str, str]:
+    """The lifecycle-hook env contract shared by setup and archive scripts."""
+    return {
+        **os.environ,
+        "DEPOT_ROOT_PATH": str(project.repo),
+        "DEPOT_WORKSPACE_NAME": workspace_name,
+    }
+
+
 def create_worktree(
     project: Project, branch: str, *, base: str = "origin/main"
 ) -> tuple[bool, str]:
-    """Compatibility spelling for the Git-only create operation."""
-    return add_worktree(project, branch, base=base)
+    """git worktree add + the project's setup_cmd (buffered). Returns (ok, output)."""
+    ok, output = add_worktree(project, branch, base=base)
+    if not ok:
+        return False, output
+    if project.setup_cmd:
+        target = project.worktree_root / branch.split("/")[-1]
+        try:
+            setup = subprocess.run(
+                project.setup_cmd,
+                cwd=target,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env=setup_env(project, target.name),
+            )
+        except subprocess.TimeoutExpired:
+            return False, output + "\nsetup_cmd timed out after 600s"
+        output = (output + "\n" + setup.stdout.strip()).strip()
+        if setup.returncode != 0:
+            return False, output + "\n" + setup.stderr.strip()
+    return True, output
+
+
+def run_archive_hook(project: Project, worktree: Worktree) -> tuple[bool, str]:
+    """The pre-trash save hook. A nonzero exit OR timeout means ABORT (don't remove) — the
+    tuned hotspot: a failed save must never silently precede an irreversible force-remove."""
+    if not project.archive_cmd:
+        return True, ""
+    try:
+        archive = subprocess.run(
+            project.archive_cmd,
+            cwd=worktree.path,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={
+                **setup_env(project, worktree.name),
+                # The seed is what start() exported unless that port was busy at
+                # launch — archive scripts scope cleanup (e.g. pkill a tunnel) by it.
+                "DEPOT_PORT": str(seed_port(project.name, worktree.name)),
+            },
+        )
+    except subprocess.TimeoutExpired:
+        return False, "archive_cmd timed out — aborted before removal"
+    if archive.returncode != 0:
+        detail = (archive.stdout + archive.stderr).strip()
+        return False, f"archive_cmd failed (rc {archive.returncode}): {detail}"
+    return True, ""
 
 
 def force_remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
@@ -164,5 +223,8 @@ def force_remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, s
 
 
 def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
-    """Remove exactly the selected Git worktree; archive hooks are intentionally absent."""
+    """Archive hook first; force-remove only after it succeeds."""
+    ok, message = run_archive_hook(project, worktree)
+    if not ok:
+        return False, message
     return force_remove_worktree(project, worktree)

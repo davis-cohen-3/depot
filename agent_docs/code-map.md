@@ -7,7 +7,7 @@
 | `src/depot/cli.py` | `doctor`, `install`, and `project add`; no workspace-memory commands. |
 | `src/depot/config.py` | Frozen `Project` and opaque `LaunchPreset` loaders. |
 | `src/depot/project_registry.py` | Atomic machine-local project registration. |
-| `src/depot/worktrees.py` | Git discovery, branch validation, Git-only add/remove. |
+| `src/depot/worktrees.py` | Git discovery, branch validation, lifecycle hooks (setup_cmd on create, archive_cmd gating trash). |
 | `src/depot/daemon/app.py` | Canonical HTTP/WS surface, locks, trash guards, static shell. |
 | `src/depot/daemon/store.py` | Minimal operational `Session` registry and safe legacy DB opening. |
 | `src/depot/daemon/tmux.py` | Tagged session/dev lifecycle and terminal viewer sessions. |

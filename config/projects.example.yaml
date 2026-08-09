@@ -20,13 +20,17 @@ projects:
   smoke-screen:
     repo: ~/smoke/code/smoke-screen
     worktree_root: ~/workspaces/smoke-screen
+    setup_cmd: ~/dev/depot/projects/smoke-screen/setup.sh
     dev_cmd: ~/dev/depot/projects/smoke-screen/run.sh
+    archive_cmd: ~/dev/depot/projects/smoke-screen/archive.sh
     single_instance: true
 
   melting-v1:
     repo: ~/melting/code/v1
     worktree_root: ~/workspaces/melting
+    setup_cmd: ~/dev/depot/projects/melting-v1/setup.sh
     dev_cmd: ~/dev/depot/projects/melting-v1/run.sh
+    archive_cmd: ~/dev/depot/projects/melting-v1/archive.sh
     single_instance: false
 
   melting-v2:
