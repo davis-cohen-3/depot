@@ -184,7 +184,9 @@ def create_worktree(
     return True, output
 
 
-def run_archive_hook(project: Project, worktree: Worktree) -> tuple[bool, str]:
+def run_archive_hook(
+    project: Project, worktree: Worktree, *, dev_port: int | None = None
+) -> tuple[bool, str]:
     """The pre-trash save hook. A nonzero exit OR timeout means ABORT (don't remove) — the
     tuned hotspot: a failed save must never silently precede an irreversible force-remove."""
     if not project.archive_cmd:
@@ -199,9 +201,12 @@ def run_archive_hook(project: Project, worktree: Worktree) -> tuple[bool, str]:
             timeout=120,
             env={
                 **setup_env(project, worktree.name),
-                # The seed is what start() exported unless that port was busy at
-                # launch — archive scripts scope cleanup (e.g. pkill a tunnel) by it.
-                "DEPOT_PORT": str(seed_port(project.name, worktree.name)),
+                # The recorded port is what the last dev run actually bound; the seed is
+                # the fallback when no run was recorded. Archive scripts scope cleanup
+                # (e.g. pkill a tunnel) by it.
+                "DEPOT_PORT": str(
+                    dev_port if dev_port is not None else seed_port(project.name, worktree.name)
+                ),
             },
         )
     except subprocess.TimeoutExpired:
@@ -222,9 +227,11 @@ def force_remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, s
     return result.returncode == 0, (result.stdout + result.stderr).strip()
 
 
-def remove_worktree(project: Project, worktree: Worktree) -> tuple[bool, str]:
+def remove_worktree(
+    project: Project, worktree: Worktree, *, dev_port: int | None = None
+) -> tuple[bool, str]:
     """Archive hook first; force-remove only after it succeeds."""
-    ok, message = run_archive_hook(project, worktree)
+    ok, message = run_archive_hook(project, worktree, dev_port=dev_port)
     if not ok:
         return False, message
     return force_remove_worktree(project, worktree)

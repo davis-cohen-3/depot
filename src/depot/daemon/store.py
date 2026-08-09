@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS chats (
   kind TEXT,
   last_seen_at TEXT
 );
+CREATE TABLE IF NOT EXISTS dev_ports (
+  project TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  port INTEGER NOT NULL,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (project, worktree)
+);
 """
 
 
@@ -47,6 +54,7 @@ class Session:
 class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             self._migrate(conn)
@@ -170,6 +178,34 @@ class Store:
                 "UPDATE chats SET closed_at = NULL, tmux_session = ?, last_seen_at = ?"
                 " WHERE id = ? AND kind IN ('agent', 'terminal')",
                 (tmux_session, at, session_id),
+            )
+
+    def record_dev_port(self, project: str, worktree: str, port: int, at: str) -> None:
+        """Last port a dev server actually bound for this worktree — the seed only when free.
+
+        Read back at trash time so archive_cmd can scope cleanup by the real port instead of
+        re-deriving a seed the run may never have used."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO dev_ports (project, worktree, port, recorded_at)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (project, worktree) DO UPDATE SET"
+                " port = excluded.port, recorded_at = excluded.recorded_at",
+                (project, worktree, port, at),
+            )
+
+    def last_dev_port(self, project: str, worktree: str) -> int | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT port FROM dev_ports WHERE project = ? AND worktree = ?",
+                (project, worktree),
+            ).fetchone()
+        return int(row[0]) if row else None
+
+    def delete_dev_port(self, project: str, worktree: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM dev_ports WHERE project = ? AND worktree = ?", (project, worktree)
             )
 
     def delete_sessions_for(self, project: str, worktree: str) -> None:

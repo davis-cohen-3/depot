@@ -242,3 +242,15 @@ def test_archive_hook_rederives_the_seeded_depot_port(tmp_path: Path) -> None:
 
     assert ok is True
     assert captured.read_text().strip() == str(seed_port("depot", "feat"))
+
+
+def test_archive_hook_prefers_recorded_dev_port_over_seed(tmp_path: Path) -> None:
+    captured = tmp_path / "captured-port"
+    project = make_project(tmp_path, archive_cmd=f'echo "$DEPOT_PORT" > {captured}')
+    wt = add_feat(project)
+
+    ok, _ = remove_worktree(project, wt, dev_port=43999)
+
+    assert ok is True
+    assert captured.read_text().strip() == "43999"
+    assert 43999 != seed_port("depot", "feat")

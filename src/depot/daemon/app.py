@@ -292,10 +292,13 @@ def create_app(
             manifest = store()
             for session in manifest.sessions_for(project, worktree):
                 kill_owned_session(session)
-            ok, message = worktrees.remove_worktree(configured, target)
+            ok, message = worktrees.remove_worktree(
+                configured, target, dev_port=manifest.last_dev_port(project, worktree)
+            )
             if not ok:
                 raise HTTPException(502, f"trash aborted: {message}")
             manifest.delete_sessions_for(project, worktree)
+            manifest.delete_dev_port(project, worktree)
 
         async with lock_for(worktree_locks, project, worktree):
             # Dev-app starts hold only dev_locks[project]; take it too so one cannot slip in
@@ -371,6 +374,9 @@ def create_app(
             )
             if not ok:
                 raise HTTPException(502, f"dev app start failed: {result}")
+            store().record_dev_port(
+                project, target.name, port, datetime.now(timezone.utc).isoformat()
+            )
             return {"session": result, "port": port, "state": "live"}
 
         async with dev_lock_for(project):

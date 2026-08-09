@@ -577,3 +577,28 @@ def test_create_worktree_route_runs_buffered_setup(fixture, tmp_path) -> None:
     assert response.status_code == 201
     assert marker.exists()
     assert (root / "hooked").is_dir()
+
+
+def test_trash_hands_archive_the_port_the_dev_server_actually_bound(
+    fixture, tmp_path, monkeypatch
+) -> None:
+    env, registry, root = fixture
+    monkeypatch.setattr("depot.daemon.app.allocate_port", lambda *args, **kwargs: 43999)
+    captured = tmp_path / "captured-port"
+    data = yaml.safe_load(registry.read_text())
+    data["projects"]["depot"]["archive_cmd"] = f'echo "$DEPOT_PORT" > {captured}'
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        start = client.post("/api/dev-apps/depot/main/start", headers=HEADERS)
+        assert start.status_code == 201
+        assert start.json()["port"] == 43999
+        assert client.post("/api/dev-apps/depot/main/stop", headers=HEADERS).status_code == 200
+        trash = client.post(
+            "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+        )
+        assert trash.status_code == 200
+
+    assert captured.read_text().strip() == "43999"
+    assert Store(env.state_dir / "depot.db").last_dev_port("depot", "main") is None

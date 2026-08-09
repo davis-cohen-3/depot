@@ -21,7 +21,7 @@ def session(session_id: str, worktree: str = "main", *, closed_at: str | None = 
     )
 
 
-def test_fresh_store_contains_only_the_operational_chat_substrate(tmp_path: Path) -> None:
+def test_fresh_store_contains_only_the_operational_tables(tmp_path: Path) -> None:
     store = Store(tmp_path / "depot.db")
 
     with sqlite3.connect(store.path) as connection:
@@ -29,7 +29,7 @@ def test_fresh_store_contains_only_the_operational_chat_substrate(tmp_path: Path
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert tables == {"chats"}
+    assert tables == {"chats", "dev_ports"}
 
 
 def test_multiple_sessions_round_trip_on_one_worktree(tmp_path: Path) -> None:
@@ -95,3 +95,25 @@ def test_existing_legacy_database_opens_without_creating_or_consulting_semantic_
         assert connection.execute("SELECT COUNT(*) FROM workspaces").fetchone() == (1,)
         assert connection.execute("SELECT COUNT(*) FROM transitions").fetchone() == (1,)
         assert connection.execute("SELECT COUNT(*) FROM archived_workspaces").fetchone() == (1,)
+
+
+def test_dev_port_ledger_records_overwrites_and_deletes(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    assert store.last_dev_port("depot", "main") is None
+    store.record_dev_port("depot", "main", 43111, "2026-08-09T00:00:00+00:00")
+    assert store.last_dev_port("depot", "main") == 43111
+    store.record_dev_port("depot", "main", 43222, "2026-08-09T01:00:00+00:00")
+    assert store.last_dev_port("depot", "main") == 43222
+    store.delete_dev_port("depot", "main")
+    assert store.last_dev_port("depot", "main") is None
+
+
+def test_dev_port_ledger_is_scoped_per_worktree(tmp_path: Path) -> None:
+    store = Store(tmp_path / "depot.db")
+
+    store.record_dev_port("depot", "feat", 43111, "2026-08-09T00:00:00+00:00")
+
+    assert store.last_dev_port("depot", "main") is None
+    assert store.last_dev_port("other", "feat") is None
+    assert store.last_dev_port("depot", "feat") == 43111

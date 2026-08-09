@@ -5,11 +5,10 @@
 # It cleans up external resources and removes large regeneratable directories
 # to speed up the archive process.
 #
-# NOTE: melting's dev server auto-detects its own port per run_dev_server.sh, and
-# Depot only re-derives DEPOT_PORT deterministically — it does not capture which
-# port a given run actually picked. The pkill below falls back to matching any
-# cloudflared tunnel if DEPOT_PORT is unset — broader than per-workspace scoping.
-# Revisit if this over-kills a shared tunnel.
+# NOTE: DEPOT_PORT here is the port the last Depot-started dev run actually bound
+# (recorded at start), falling back to the deterministic seed when no run was
+# recorded. The pkill below falls back to matching any cloudflared tunnel if
+# DEPOT_PORT is unset — broader than per-workspace scoping.
 
 # ===================
 # External Resources
