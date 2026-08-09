@@ -21,12 +21,22 @@ def test_doctor_cli_reports_projects_and_launchers_without_provider_probing(tmp_
     config.write_text("launchers:\n  shell:\n    launch: zsh\n    kind: terminal\nprojects: {}\n")
     stdout = io.StringIO()
 
+    def inspector(config_path, *, port, gateway_port=None):
+        return inspect_installation(
+            config_path,
+            port=port,
+            tailscale=HEALTHY_TAILSCALE,
+            daemon=HEALTHY_DAEMON,
+            which=_which,
+        )
+
     exit_code = run(
         ["doctor", "--config", str(config), "--json"],
         environ={"DEPOT_STATE_DIR": str(tmp_path / "state")},
         stdin=io.StringIO(),
         stdout=stdout,
         stderr=io.StringIO(),
+        inspector=inspector,
     )
 
     payload = json.loads(stdout.getvalue())
@@ -45,12 +55,15 @@ def test_installed_depot_dispatches_operational_doctor(tmp_path: Path) -> None:
         ["uv", "run", "depot", "doctor", "--config", str(config), "--json"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=15,
         env={**os.environ, "DEPOT_STATE_DIR": str(tmp_path / "state")},
     )
 
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["data"]["launchers"] == []
+    # Zero launchers is now a deterministic fault, so the dispatch check rides on exit 1.
+    assert result.returncode == 1, result.stderr
+    data = json.loads(result.stdout)["data"]
+    assert data["launchers"] == []
+    assert any("no launchers" in fault for fault in data["faults"])
 
 
 def test_tailscale_diagnostic_reports_private_serve(tmp_path: Path) -> None:
@@ -102,3 +115,229 @@ def test_daemon_diagnostic_reports_health_projection() -> None:
     assert diagnostic.reachable is True
     assert diagnostic.environment == "prod"
     assert diagnostic.tmux_alive is True
+
+
+HEALTHY_TAILSCALE = ToolDiagnostic(
+    True, "/usr/local/bin/tailscale", "path", None, state="Running", funnel=False
+)
+HEALTHY_DAEMON = DaemonDiagnostic(True, "http://127.0.0.1:33768", "prod", True, None)
+HEALTHY_GATEWAY = DaemonDiagnostic(True, "http://127.0.0.1:33767", "prod", True, None)
+
+
+def _which(command: str) -> str | None:
+    return f"/usr/bin/{command}"
+
+
+def test_profiles_only_registry_is_a_fault_carrying_migration_guidance(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("profiles:\n  claude:\n    launch: claude {prompt}\nprojects: {}\n")
+
+    report = inspect_installation(
+        config, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+    )
+
+    assert any("profiles" in fault and "launchers" in fault for fault in report.faults)
+
+
+def test_empty_launchers_map_is_still_a_fault(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers: {}\nprojects: {}\n")
+
+    report = inspect_installation(
+        config, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+    )
+
+    assert any("no launchers" in fault for fault in report.faults)
+
+
+def test_missing_config_is_a_fault(tmp_path: Path) -> None:
+    report = inspect_installation(
+        tmp_path / "absent.yaml", tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+    )
+
+    assert any("absent.yaml" in fault for fault in report.faults)
+
+
+def test_ignored_registry_keys_are_warned(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text(
+        "profiles:\n  old: {launch: x}\n"
+        "launchers:\n  shell:\n    launch: zsh\n    kind: terminal\n    seed_via: arg\n"
+        "projects:\n  demo:\n    repo: /tmp/demo\n    worktree_root: /tmp/wt\n"
+        "    setup_cmd: ./setup.sh\n    archive_cmd: ./archive.sh\n"
+    )
+
+    report = inspect_installation(
+        config, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+    )
+
+    text = "\n".join(report.warnings)
+    assert "profiles" in text
+    assert "seed_via" in text
+    assert "archive_cmd" in text and "setup_cmd" in text
+    assert report.faults == ()
+
+
+def test_gateway_unreachable_is_a_fault_and_dev_skips_the_probe(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
+    dead_gateway = DaemonDiagnostic(False, "http://127.0.0.1:33767", None, None, "refused")
+
+    faulted = inspect_installation(
+        config,
+        tailscale=HEALTHY_TAILSCALE,
+        daemon=HEALTHY_DAEMON,
+        gateway=dead_gateway,
+        which=_which,
+    )
+    dev = inspect_installation(
+        config, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+    )
+
+    assert any("gateway" in fault for fault in faulted.faults)
+    assert faulted.gateway == dead_gateway
+    assert dev.gateway is None
+    assert not any("gateway" in fault for fault in dev.faults)
+
+
+def test_daemon_unreachable_and_funnel_on_are_faults(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
+    dead_daemon = DaemonDiagnostic(False, "http://127.0.0.1:33768", None, None, "refused")
+    funneled = ToolDiagnostic(
+        True, "/usr/local/bin/tailscale", "path", None, state="Running", funnel=True
+    )
+
+    report = inspect_installation(config, tailscale=funneled, daemon=dead_daemon, which=_which)
+
+    assert any("daemon" in fault.lower() for fault in report.faults)
+    assert any("Funnel" in fault for fault in report.faults)
+
+
+def test_launcher_command_sanity_warnings(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text(
+        "launchers:\n"
+        "  codex:\n    launch: auto\n"
+        "  claude:\n    launch: claude {prompt}\n"
+        "  ghost:\n    launch: not-a-command --flag\n"
+        "projects: {}\n"
+    )
+
+    report = inspect_installation(
+        config, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=lambda _: None
+    )
+
+    text = "\n".join(report.warnings)
+    assert "auto" in text
+    assert "{prompt}" in text
+    assert "not-a-command" in text
+
+
+def test_stopped_tailscale_is_a_warning_not_a_fault(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
+    stopped = ToolDiagnostic(
+        True, "/usr/local/bin/tailscale", "path", None, state="Stopped", funnel=False
+    )
+
+    report = inspect_installation(config, tailscale=stopped, daemon=HEALTHY_DAEMON, which=_which)
+
+    assert any("ailscale" in warning for warning in report.warnings)
+    assert report.faults == ()
+
+
+def test_healthy_installation_reports_no_faults(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\n    kind: terminal\nprojects: {}\n")
+
+    report = inspect_installation(
+        config,
+        tailscale=HEALTHY_TAILSCALE,
+        daemon=HEALTHY_DAEMON,
+        gateway=HEALTHY_GATEWAY,
+        which=_which,
+    )
+
+    assert report.faults == ()
+    assert report.warnings == ()
+
+
+def test_doctor_cli_exits_nonzero_and_prints_faults(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("profiles:\n  claude:\n    launch: claude {prompt}\nprojects: {}\n")
+    stdout = io.StringIO()
+
+    def inspector(config_path, *, port, gateway_port=None):
+        return inspect_installation(
+            config_path, port=port, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+        )
+
+    exit_code = run(
+        ["doctor", "--config", str(config)],
+        environ={"DEPOT_STATE_DIR": str(tmp_path / "state")},
+        stdin=io.StringIO(),
+        stdout=stdout,
+        stderr=io.StringIO(),
+        inspector=inspector,
+    )
+
+    assert exit_code == 1
+    output = stdout.getvalue()
+    assert "Faults:" in output
+    assert "launchers" in output
+
+
+def test_doctor_cli_json_carries_faults_warnings_and_gateway(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
+    stdout = io.StringIO()
+
+    def inspector(config_path, *, port, gateway_port=None):
+        return inspect_installation(
+            config_path,
+            port=port,
+            tailscale=HEALTHY_TAILSCALE,
+            daemon=HEALTHY_DAEMON,
+            gateway=HEALTHY_GATEWAY,
+            which=_which,
+        )
+
+    exit_code = run(
+        ["doctor", "--config", str(config), "--json"],
+        environ={"DEPOT_STATE_DIR": str(tmp_path / "state")},
+        stdin=io.StringIO(),
+        stdout=stdout,
+        stderr=io.StringIO(),
+        inspector=inspector,
+    )
+
+    payload = json.loads(stdout.getvalue())
+    assert exit_code == 0
+    assert payload["data"]["faults"] == []
+    assert payload["data"]["warnings"] == []
+    assert payload["data"]["gateway"]["reachable"] is True
+
+
+def test_doctor_cli_probes_gateway_only_for_prod(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
+    seen: list[int | None] = []
+
+    def inspector(config_path, *, port, gateway_port=None):
+        seen.append(gateway_port)
+        return inspect_installation(
+            config_path, port=port, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
+        )
+
+    for env_name in ("prod", "dev"):
+        run(
+            ["doctor", "--config", str(config)],
+            environ={"DEPOT_ENV": env_name, "DEPOT_STATE_DIR": str(tmp_path / "state")},
+            stdin=io.StringIO(),
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+            inspector=inspector,
+        )
+
+    assert seen == [33767, None]

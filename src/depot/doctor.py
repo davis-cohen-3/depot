@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from depot.config import LaunchPreset, Project, load_launchers, load_projects
+from depot.config import (
+    LaunchPreset,
+    Project,
+    launcher_migration_warning,
+    load_launchers,
+    load_projects,
+    registry_lint,
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +50,9 @@ class DoctorReport:
     launchers: tuple[LaunchPreset, ...]
     tailscale: ToolDiagnostic
     daemon: DaemonDiagnostic
+    gateway: DaemonDiagnostic | None = None
+    faults: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 def inspect_tailscale(
@@ -126,21 +137,86 @@ def inspect_daemon(*, port: int, opener=urllib.request.urlopen) -> DaemonDiagnos
     )
 
 
+def _launcher_warnings(launchers: tuple[LaunchPreset, ...], which) -> list[str]:
+    warnings: list[str] = []
+    for launcher in launchers:
+        if "{prompt}" in launcher.launch:
+            warnings.append(
+                f"launcher {launcher.name!r}: '{{prompt}}' is a retired placeholder — the "
+                "control plane runs commands verbatim and never substitutes a prompt"
+            )
+        try:
+            command = shlex.split(launcher.launch)[0]
+        except (ValueError, IndexError):
+            warnings.append(f"launcher {launcher.name!r}: launch command failed to parse")
+            continue
+        if command == "auto":
+            warnings.append(
+                f"launcher {launcher.name!r}: 'auto' is a retired sentinel — provider probing "
+                "was removed; configure the real command"
+            )
+        elif "/" in command:
+            resolved = Path(command).expanduser()
+            if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+                warnings.append(
+                    f"launcher {launcher.name!r}: {command!r} is not an executable file"
+                )
+        elif which(command) is None:
+            warnings.append(f"launcher {launcher.name!r}: {command!r} not found on PATH")
+    return warnings
+
+
 def inspect_installation(
     config_path: Path,
     *,
     port: int = 33768,
+    gateway_port: int | None = None,
     tailscale: ToolDiagnostic | None = None,
     daemon: DaemonDiagnostic | None = None,
+    gateway: DaemonDiagnostic | None = None,
+    which=shutil.which,
 ) -> DoctorReport:
     exists = config_path.is_file()
     projects = tuple(load_projects(config_path)) if exists else ()
     launchers = tuple(load_launchers(config_path).values()) if exists else ()
+    tailscale = tailscale or inspect_tailscale()
+    daemon = daemon or inspect_daemon(port=port)
+    if gateway is None and gateway_port is not None:
+        gateway = inspect_daemon(port=gateway_port)
+
+    faults: list[str] = []
+    warnings: list[str] = []
+    if not exists:
+        faults.append(f"no Depot config at {config_path}")
+    elif not launchers:
+        faults.append(
+            launcher_migration_warning(config_path)
+            or f"{config_path} defines no launchers; the launch picker is empty"
+        )
+    if not daemon.reachable:
+        faults.append(f"daemon unreachable at {daemon.url}: {daemon.error or 'not ready'}")
+    if gateway is not None and not gateway.reachable:
+        faults.append(
+            f"remote gateway unreachable at {gateway.url}: {gateway.error or 'not ready'}"
+        )
+    if tailscale.funnel:
+        faults.append("Tailscale Funnel is enabled — Depot forbids Funnel (tailnet-only)")
+
+    warnings.extend(registry_lint(config_path))
+    warnings.extend(_launcher_warnings(launchers, which))
+    if not tailscale.available:
+        warnings.append(tailscale.error or "tailscale CLI unavailable")
+    elif tailscale.state != "Running":
+        warnings.append(f"Tailscale is {tailscale.state or 'not running'} — remote access is down")
+
     return DoctorReport(
         config_path=str(config_path),
         config_exists=exists,
         projects=projects,
         launchers=launchers,
-        tailscale=tailscale or inspect_tailscale(),
-        daemon=daemon or inspect_daemon(port=port),
+        tailscale=tailscale,
+        daemon=daemon,
+        gateway=gateway,
+        faults=tuple(faults),
+        warnings=tuple(warnings),
     )

@@ -15,7 +15,7 @@ from typing import TextIO
 from pydantic import ValidationError
 
 from depot.config import DEFAULT_CONFIG_PATH
-from depot.daemon.env import resolve_env
+from depot.daemon.env import REMOTE_GATEWAY_PORT, resolve_env
 from depot.doctor import inspect_installation
 from depot.install import install_launch_agent
 from depot.project_registry import (
@@ -68,6 +68,7 @@ def run(
     stdout: TextIO,
     stderr: TextIO,
     installer=install_launch_agent,
+    inspector=inspect_installation,
 ) -> int:
     parser = _parser()
     if not argv:
@@ -77,7 +78,8 @@ def run(
 
     if args.surface == "doctor":
         env = resolve_env(environ)
-        report = inspect_installation(args.config, port=env.port)
+        gateway_port = REMOTE_GATEWAY_PORT if env.name == "prod" else None
+        report = inspector(args.config, port=env.port, gateway_port=gateway_port)
         data = {
             "config_path": report.config_path,
             "config_exists": report.config_exists,
@@ -85,6 +87,9 @@ def run(
             "launchers": [asdict(launcher) for launcher in report.launchers],
             "tailscale": asdict(report.tailscale),
             "daemon": asdict(report.daemon),
+            "gateway": asdict(report.gateway) if report.gateway else None,
+            "faults": list(report.faults),
+            "warnings": list(report.warnings),
         }
         if args.json:
             stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
@@ -100,7 +105,18 @@ def run(
             stdout.write(f"Tailscale: {tailscale_status}\n")
             daemon_status = "ready" if report.daemon.reachable else "unavailable"
             stdout.write(f"Daemon: {daemon_status} ({report.daemon.url})\n")
-        return 0
+            if report.gateway is not None:
+                gateway_status = "ready" if report.gateway.reachable else "unavailable"
+                stdout.write(f"Gateway: {gateway_status} ({report.gateway.url})\n")
+            if report.faults:
+                stdout.write("Faults:\n")
+                for fault in report.faults:
+                    stdout.write(f"  - {fault}\n")
+            if report.warnings:
+                stdout.write("Warnings:\n")
+                for warning in report.warnings:
+                    stdout.write(f"  - {warning}\n")
+        return 1 if report.faults else 0
 
     if args.surface == "install":
         if not args.config.is_file():
