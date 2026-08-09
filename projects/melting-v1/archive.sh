@@ -14,8 +14,12 @@
 # External Resources
 # ===================
 
-# Clean up tunnel log
-rm -f "/tmp/cloudflared_mcp_$DEPOT_WORKSPACE_NAME.log"
+# Clean up tunnel log. run_dev_server.sh names it by the full branch with slashes
+# flattened to underscores (feat/foo -> feat_foo), while DEPOT_WORKSPACE_NAME is only
+# the last segment — derive the branch name the same way, keeping the old name as a
+# fallback for logs written before this convention.
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+rm -f "/tmp/cloudflared_mcp_${BRANCH//\//_}.log" "/tmp/cloudflared_mcp_$DEPOT_WORKSPACE_NAME.log"
 
 # Kill any lingering cloudflared tunnels for this workspace
 pkill -f "cloudflared.*tunnel.*$DEPOT_PORT" 2>/dev/null || true
