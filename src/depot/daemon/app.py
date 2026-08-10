@@ -8,10 +8,10 @@ import logging
 import os
 import uuid
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Annotated, Any, AsyncIterator, Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse
@@ -29,13 +29,12 @@ from depot.daemon.launch import launch_session
 from depot.daemon.middleware import OriginHostGuard, TailscaleIdentityGuard
 from depot.daemon.reconcile import reconcile
 from depot.daemon.store import Session, Store
-from depot.daemon.tree import build_tree
+from depot.daemon.tree import SessionNode, Tree, build_tree
 from depot.ports import allocate_port
 from depot.project_registry import (
     AddProjectInput,
     ProjectRegistryError,
     ProjectRegistryService,
-    project_data,
 )
 
 SERVER_OPTIONS = (("window-size", "latest"), ("aggressive-resize", "on"))
@@ -72,6 +71,111 @@ class TrashRequest(BaseModel):
 
     confirmed: bool = False
     allow_dirty: bool = False
+
+
+# Conflict `detail` payloads. Declaring these on a route only describes them in the schema —
+# `HTTPException` serializes whatever it is handed — so every raise site below constructs one of
+# these and dumps it, which is what keeps the generated contract honest.
+
+
+@dataclass(frozen=True)
+class ProjectConflict:
+    """`PROJECT_ERROR_STATUS` picks the status from `code`; `message` is free-form registry text."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class ConfirmationRequired:
+    code: Literal["confirmation_required"]
+    project: str
+    worktree: str
+
+
+@dataclass(frozen=True)
+class DirtyWorktree:
+    code: Literal["dirty_worktree"]
+    dirty: Literal[True]
+    message: str
+
+
+@dataclass(frozen=True)
+class DevAppRunning:
+    code: Literal["dev_app_running"]
+    session: str
+
+
+@dataclass(frozen=True)
+class AlreadyRunning:
+    reason: Literal["already_running"]
+    worktree: str
+
+
+@dataclass(frozen=True)
+class SingleInstance:
+    reason: Literal["single_instance"]
+    running_worktree: str
+
+
+TrashConflict = Annotated[
+    ConfirmationRequired | DirtyWorktree | DevAppRunning, Field(discriminator="code")
+]
+DevAppStartConflict = Annotated[AlreadyRunning | SingleInstance, Field(discriminator="reason")]
+
+
+@dataclass(frozen=True)
+class ProjectConflictBody:
+    detail: ProjectConflict
+
+
+@dataclass(frozen=True)
+class TrashConflictBody:
+    detail: TrashConflict
+
+
+@dataclass(frozen=True)
+class DevAppConflictBody:
+    detail: DevAppStartConflict
+
+
+PROJECT_CONFLICT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status: {"model": ProjectConflictBody} for status in sorted(set(PROJECT_ERROR_STATUS.values()))
+}
+
+
+@dataclass(frozen=True)
+class Health:
+    status: Literal["ok"]
+    env: str
+    socket: str
+    port: int
+    tmux_alive: bool
+
+
+@dataclass(frozen=True)
+class CreatedWorktree:
+    """Not a `tree.WorktreeNode`: the checkout is brand new, so nothing git-derived is unknown."""
+
+    project: str
+    name: str
+    path: str
+    branch: str
+    missing: bool
+
+
+@dataclass(frozen=True)
+class StartedDevApp:
+    """Narrower than `tree.DevApp`: a start that returns 201 always bound a port and is live."""
+
+    session: str
+    port: int
+    state: Literal["live"]
+
+
+@dataclass(frozen=True)
+class Ok:
+    ok: bool
 
 
 def create_app(
@@ -152,17 +256,17 @@ def create_app(
     )
 
     @app.get("/api/health")
-    def health() -> dict[str, object]:
-        return {
-            "status": "ok",
-            "env": env.name,
-            "socket": env.socket,
-            "port": env.port,
-            "tmux_alive": tmux.server_alive(env.socket),
-        }
+    def health() -> Health:
+        return Health(
+            status="ok",
+            env=env.name,
+            socket=env.socket,
+            port=env.port,
+            tmux_alive=tmux.server_alive(env.socket),
+        )
 
     @app.get("/api/tree")
-    def tree() -> dict[str, object]:
+    def tree() -> Tree:
         return build_tree(
             store(),
             env.socket,
@@ -171,7 +275,7 @@ def create_app(
         )
 
     @app.post("/api/sessions", status_code=201)
-    async def launch(body: LaunchRequest) -> dict[str, object]:
+    async def launch(body: LaunchRequest) -> SessionNode:
         def blocking() -> Session:
             project = project_or_404(body.project)
             worktree = worktree_or_404(project, body.worktree)
@@ -195,10 +299,10 @@ def create_app(
         async with lock_for(worktree_locks, body.project, body.worktree):
             session = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return {**asdict(session), "live": True, "state": "live"}
+        return SessionNode(**asdict(session), live=True, state="live")
 
     @app.post("/api/sessions/{session_id}/close")
-    async def close_session(session_id: str) -> dict[str, bool]:
+    async def close_session(session_id: str) -> Ok:
         def blocking() -> None:
             manifest = store()
             session = manifest.get_session(session_id)
@@ -209,10 +313,10 @@ def create_app(
 
         await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return {"ok": True}
+        return Ok(ok=True)
 
-    @app.post("/api/projects", status_code=201)
-    async def add_project(body: AddProjectInput) -> dict[str, object]:
+    @app.post("/api/projects", status_code=201, responses=PROJECT_CONFLICT_RESPONSES)
+    async def add_project(body: AddProjectInput) -> Project:
         def blocking() -> Project:
             service = ProjectRegistryService(config_path=registry_path, home=Path.home())
             try:
@@ -220,15 +324,15 @@ def create_app(
             except ProjectRegistryError as error:
                 raise HTTPException(
                     PROJECT_ERROR_STATUS.get(error.code, 400),
-                    detail={"code": error.code, "message": str(error)},
+                    detail=asdict(ProjectConflict(code=error.code, message=str(error))),
                 ) from error
 
         project = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return project_data(project)
+        return project
 
     @app.post("/api/worktrees", status_code=201)
-    async def create_worktree(body: CreateWorktreeRequest) -> dict[str, object]:
+    async def create_worktree(body: CreateWorktreeRequest) -> CreatedWorktree:
         project = await asyncio.to_thread(project_or_404, body.project)
         ok, reason = await asyncio.to_thread(
             worktrees.validate_branch_name, project.worktree_root, body.branch
@@ -237,7 +341,7 @@ def create_app(
             raise HTTPException(400, reason)
         name = body.branch.split("/")[-1]
 
-        def blocking() -> dict[str, object]:
+        def blocking() -> CreatedWorktree:
             if (project.worktree_root / name).exists():
                 raise HTTPException(409, f"worktree {name!r} already exists")
             # Buffered on purpose: the request returns only after setup_cmd finishes, so
@@ -246,27 +350,34 @@ def create_app(
             ok, message = worktrees.create_worktree(project, body.branch, base=body.base)
             if not ok:
                 raise HTTPException(502, message)
-            return {
-                "project": project.name,
-                "name": name,
-                "path": str(project.worktree_root / name),
-                "branch": body.branch,
-                "missing": False,
-            }
+            return CreatedWorktree(
+                project=project.name,
+                name=name,
+                path=str(project.worktree_root / name),
+                branch=body.branch,
+                missing=False,
+            )
 
         async with lock_for(worktree_locks, project.name, name):
             result = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return result
 
-    @app.post("/api/worktrees/{project}/{worktree}/trash")
+    @app.post(
+        "/api/worktrees/{project}/{worktree}/trash",
+        responses={409: {"model": TrashConflictBody}},
+    )
     async def trash_worktree(
         project: str, worktree: str, body: TrashRequest = TrashRequest()
-    ) -> dict[str, bool]:
+    ) -> Ok:
         if not body.confirmed:
             raise HTTPException(
                 409,
-                detail={"code": "confirmation_required", "project": project, "worktree": worktree},
+                detail=asdict(
+                    ConfirmationRequired(
+                        code="confirmation_required", project=project, worktree=worktree
+                    )
+                ),
             )
 
         def blocking() -> None:
@@ -275,19 +386,21 @@ def create_app(
             if target.dirty and not body.allow_dirty:
                 raise HTTPException(
                     409,
-                    detail={
-                        "code": "dirty_worktree",
-                        "dirty": True,
-                        "message": "worktree is dirty",
-                    },
+                    detail=asdict(
+                        DirtyWorktree(
+                            code="dirty_worktree", dirty=True, message="worktree is dirty"
+                        )
+                    ),
                 )
             if tmux.dev_session_live(env.socket, project, worktree):
                 raise HTTPException(
                     409,
-                    detail={
-                        "code": "dev_app_running",
-                        "session": tmux.dev_session_name(project, worktree),
-                    },
+                    detail=asdict(
+                        DevAppRunning(
+                            code="dev_app_running",
+                            session=tmux.dev_session_name(project, worktree),
+                        )
+                    ),
                 )
             manifest = store()
             for session in manifest.sessions_for(project, worktree):
@@ -306,21 +419,21 @@ def create_app(
             async with dev_lock_for(project):
                 await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return {"ok": True}
+        return Ok(ok=True)
 
     @app.get("/api/worktrees/{project}/{worktree}/diff")
-    async def worktree_diff(project: str, worktree: str) -> dict[str, object]:
-        def blocking() -> dict[str, object]:
+    async def worktree_diff(project: str, worktree: str) -> diff.WorktreeDiff:
+        def blocking() -> diff.WorktreeDiff:
             target = worktree_or_404(project_or_404(project), worktree)
-            return asdict(diff.worktree_diff(target.path))
+            return diff.worktree_diff(target.path)
 
         return await asyncio.to_thread(blocking)
 
     @app.get("/api/worktrees/{project}/{worktree}/file")
     async def worktree_file(
         project: str, worktree: str, path: str = Query(max_length=4096)
-    ) -> dict[str, object]:
-        def blocking() -> dict[str, object]:
+    ) -> artifacts.Artifact:
+        def blocking() -> artifacts.Artifact:
             target = worktree_or_404(project_or_404(project), worktree)
             try:
                 artifact = artifacts.read_artifact(target.path, path)
@@ -332,13 +445,17 @@ def create_app(
                 raise HTTPException(413, "file too large to display") from error
             except artifacts.Unrenderable as error:
                 raise HTTPException(415, "binary file is not renderable") from error
-            return asdict(artifact)
+            return artifact
 
         return await asyncio.to_thread(blocking)
 
-    @app.post("/api/dev-apps/{project}/{worktree}/start", status_code=201)
-    async def start_dev_app(project: str, worktree: str) -> dict[str, object]:
-        def blocking() -> dict[str, object]:
+    @app.post(
+        "/api/dev-apps/{project}/{worktree}/start",
+        status_code=201,
+        responses={409: {"model": DevAppConflictBody}},
+    )
+    async def start_dev_app(project: str, worktree: str) -> StartedDevApp:
+        def blocking() -> StartedDevApp:
             configured = project_or_404(project)
             target = worktree_or_404(configured, worktree)
             if not configured.dev_cmd:
@@ -346,7 +463,7 @@ def create_app(
             if tmux.dev_session_live(env.socket, project, worktree):
                 raise HTTPException(
                     409,
-                    detail={"reason": "already_running", "worktree": worktree},
+                    detail=asdict(AlreadyRunning(reason="already_running", worktree=worktree)),
                 )
             if configured.single_instance:
                 others = [
@@ -357,7 +474,9 @@ def create_app(
                 if others:
                     raise HTTPException(
                         409,
-                        detail={"reason": "single_instance", "running_worktree": others[0]},
+                        detail=asdict(
+                            SingleInstance(reason="single_instance", running_worktree=others[0])
+                        ),
                     )
             port = allocate_port(
                 project,
@@ -377,7 +496,7 @@ def create_app(
             store().record_dev_port(
                 project, target.name, port, datetime.now(timezone.utc).isoformat()
             )
-            return {"session": result, "port": port, "state": "live"}
+            return StartedDevApp(session=result, port=port, state="live")
 
         async with dev_lock_for(project):
             result = await asyncio.to_thread(blocking)
@@ -385,7 +504,7 @@ def create_app(
         return result
 
     @app.post("/api/dev-apps/{project}/{worktree}/stop")
-    async def stop_dev_app(project: str, worktree: str) -> dict[str, bool]:
+    async def stop_dev_app(project: str, worktree: str) -> Ok:
         def blocking() -> None:
             project_or_404(project)
             # No worktree gate: the checkout may already be deleted (e.g. a manual
@@ -397,12 +516,12 @@ def create_app(
 
         await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return {"ok": True}
+        return Ok(ok=True)
 
     @app.post("/api/refresh")
-    async def refresh() -> dict[str, bool]:
+    async def refresh() -> Ok:
         bus.publish({"type": "tree_changed"})
-        return {"ok": True}
+        return Ok(ok=True)
 
     @app.websocket("/ws/events")
     async def events_ws(ws: WebSocket) -> None:
@@ -456,8 +575,10 @@ def create_app(
             await asyncio.to_thread(tmux.kill_session, env.socket, viewer)
 
     if env.name == "dev":
-
-        @app.get("/dev/term.html")
+        # Excluded from the schema like every other shell asset below: these routes are
+        # conditional on the environment and on a built web/dist, and the OpenAPI document is a
+        # committed artifact that must not depend on either.
+        @app.get("/dev/term.html", include_in_schema=False)
         def term_page() -> HTMLResponse:
             return HTMLResponse((Path(__file__).parent / "dev_term.html").read_text())
 
@@ -480,7 +601,7 @@ def create_app(
                     headers={**no_cache, "Service-Worker-Allowed": "/"},
                 )
 
-        @app.get("/session/{session_id}")
+        @app.get("/session/{session_id}", include_in_schema=False)
         def session_deeplink(session_id: str) -> FileResponse:
             del session_id
             return FileResponse(index_html, headers=no_cache)
@@ -494,8 +615,7 @@ def _viewable(socket: str, target: str) -> bool:
     tags = tmux.session_tags(socket)
     tag = tags.get(target)
     if tag is not None and (
-        (tag.session_id is not None and tag.kind in {"agent", "terminal"})
-        or tag.legacy_id is not None
+        (tag.session_id is not None and tag.kind is not None) or tag.legacy_id is not None
     ):
         return True
     return tmux.get_session_option(socket, target, tmux.DEV_TAG) is not None

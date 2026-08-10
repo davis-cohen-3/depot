@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { SessionNode, Tree as TreeData } from './api.ts';
+import type { SessionNode, TrashConflict, Tree as TreeData } from './api.ts';
 
 const mocks = vi.hoisted(() => ({
   fetchTree: vi.fn(),
@@ -122,7 +122,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-function conflictError(detail: { code: string }): Error {
+function conflictError(detail: TrashConflict): Error {
   return Object.assign(new Error(`conflict: ${detail.code}`), { detail });
 }
 
@@ -187,7 +187,9 @@ test('close, create, diff, file, dev, and trash controls use operational callbac
 });
 
 test('a dirty-worktree trash conflict offers a confirmed allow-dirty retry', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dirty_worktree' }));
+  mocks.trashWorktree.mockRejectedValueOnce(
+    conflictError({ code: 'dirty_worktree', dirty: true, message: 'worktree is dirty' }),
+  );
   render(<App />);
   await screen.findByText('session-main');
 
@@ -198,7 +200,9 @@ test('a dirty-worktree trash conflict offers a confirmed allow-dirty retry', asy
 });
 
 test('declining the allow-dirty confirm leaves the worktree alone', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dirty_worktree' }));
+  mocks.trashWorktree.mockRejectedValueOnce(
+    conflictError({ code: 'dirty_worktree', dirty: true, message: 'worktree is dirty' }),
+  );
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true).mockReturnValueOnce(false);
   render(<App />);
   await screen.findByText('session-main');
@@ -210,7 +214,9 @@ test('declining the allow-dirty confirm leaves the worktree alone', async () => 
 });
 
 test('a running dev app blocks trash with a readable message', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(conflictError({ code: 'dev_app_running' }));
+  mocks.trashWorktree.mockRejectedValueOnce(
+    conflictError({ code: 'dev_app_running', session: 'dev-depot--main' }),
+  );
   render(<App />);
   await screen.findByText('session-main');
 

@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TextIO
@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from depot.config import DEFAULT_CONFIG_PATH
 from depot.daemon.env import REMOTE_GATEWAY_PORT, resolve_env
-from depot.doctor import inspect_installation
-from depot.install import install_launch_agent
+from depot.doctor import DoctorReport, inspect_installation
+from depot.install import InstallResult, install_launch_agent
 from depot.project_registry import (
     AddProjectInput,
     ProjectRegistryError,
@@ -51,7 +51,7 @@ def _read_input(source: str, stdin: TextIO) -> object:
     return json.loads(text)
 
 
-def _write_error(args, stderr: TextIO, code: str, message: str) -> int:
+def _write_error(args: argparse.Namespace, stderr: TextIO, code: str, message: str) -> int:
     payload = {"ok": False, "error": {"code": code, "message": message}}
     if args.json:
         stderr.write(json.dumps(payload) + "\n")
@@ -67,8 +67,8 @@ def run(
     stdin: TextIO,
     stdout: TextIO,
     stderr: TextIO,
-    installer=install_launch_agent,
-    inspector=inspect_installation,
+    installer: Callable[..., InstallResult] = install_launch_agent,
+    inspector: Callable[..., DoctorReport] = inspect_installation,
 ) -> int:
     parser = _parser()
     if not argv:
@@ -155,14 +155,14 @@ def run(
             config_path=args.config,
             home=Path(environ.get("HOME") or Path.home()).expanduser(),
         )
-        result = service.add(payload)
+        added = service.add(payload)
     except ProjectRegistryError as error:
         return _write_error(args, stderr, error.code, str(error))
     except (OSError, json.JSONDecodeError, ValidationError) as error:
         return _write_error(args, stderr, "invalid_input", str(error))
-    data = project_data(result)
+    data = project_data(added)
     if args.json:
         stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
     else:
-        stdout.write(f"{result.name} ({result.repo})\n")
+        stdout.write(f"{added.name} ({added.repo})\n")
     return 0

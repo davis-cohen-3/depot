@@ -4,11 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
 import yaml
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "depot" / "projects.yaml"
-LAUNCH_KINDS = ("agent", "terminal")
+
+SessionKind = Literal["agent", "terminal"]
+LAUNCH_KINDS: tuple[SessionKind, ...] = ("agent", "terminal")
+
+
+def coerce_kind(value: str | None) -> SessionKind | None:
+    """Narrow human-editable kind text (a tmux option, a legacy row) to a Depot kind."""
+    if value == "agent":
+        return "agent"
+    if value == "terminal":
+        return "terminal"
+    return None
 
 
 @dataclass(frozen=True)
@@ -22,7 +34,7 @@ class Project:
     single_instance: bool = True
 
     @classmethod
-    def from_dict(cls, name: str, data: dict) -> "Project":
+    def from_dict(cls, name: str, data: dict[str, Any]) -> "Project":
         return cls(
             name=name,
             repo=Path(data["repo"]).expanduser(),
@@ -41,10 +53,10 @@ class LaunchPreset:
     name: str
     launch: str
     provider: str | None = None
-    kind: str = "agent"
+    kind: SessionKind = "agent"
 
     @classmethod
-    def from_dict(cls, name: str, data: dict) -> "LaunchPreset":
+    def from_dict(cls, name: str, data: dict[str, Any]) -> "LaunchPreset":
         launch = data.get("launch", "")
         if not isinstance(launch, str) or not launch.strip():
             raise ValueError(f"launcher {name!r}: launch must be a non-empty command")
@@ -57,7 +69,7 @@ class LaunchPreset:
         return cls(name=name, launch=launch.strip(), provider=provider, kind=kind)
 
 
-def _read(config_path: Path) -> dict:
+def _read(config_path: Path) -> dict[str, Any]:
     return yaml.safe_load(config_path.read_text()) or {}
 
 

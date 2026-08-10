@@ -8,8 +8,11 @@ import shlex
 import shutil
 import subprocess
 import urllib.request
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from depot.config import (
     LaunchPreset,
@@ -58,8 +61,8 @@ class DoctorReport:
 def inspect_tailscale(
     *,
     app_path: Path = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
-    which=shutil.which,
-    runner=subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> ToolDiagnostic:
     path_command = which("tailscale")
     if path_command:
@@ -121,7 +124,11 @@ def inspect_tailscale(
     )
 
 
-def inspect_daemon(*, port: int, opener=urllib.request.urlopen) -> DaemonDiagnostic:
+def inspect_daemon(
+    *,
+    port: int,
+    opener: Callable[..., AbstractContextManager[Any]] = urllib.request.urlopen,
+) -> DaemonDiagnostic:
     url = f"http://127.0.0.1:{port}"
     try:
         with opener(f"{url}/api/health", timeout=2) as response:
@@ -137,7 +144,9 @@ def inspect_daemon(*, port: int, opener=urllib.request.urlopen) -> DaemonDiagnos
     )
 
 
-def _launcher_warnings(launchers: tuple[LaunchPreset, ...], which) -> list[str]:
+def _launcher_warnings(
+    launchers: tuple[LaunchPreset, ...], which: Callable[[str], str | None]
+) -> list[str]:
     warnings: list[str] = []
     for launcher in launchers:
         if "{prompt}" in launcher.launch:
@@ -174,7 +183,7 @@ def inspect_installation(
     tailscale: ToolDiagnostic | None = None,
     daemon: DaemonDiagnostic | None = None,
     gateway: DaemonDiagnostic | None = None,
-    which=shutil.which,
+    which: Callable[[str], str | None] = shutil.which,
 ) -> DoctorReport:
     exists = config_path.is_file()
     projects = tuple(load_projects(config_path)) if exists else ()

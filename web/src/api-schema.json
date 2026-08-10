@@ -1,0 +1,1533 @@
+{
+  "x-generated": "DO NOT EDIT \u2014 generated from the FastAPI route models by scripts/contract-sync.sh",
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FastAPI",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tree": {
+      "get": {
+        "summary": "Tree",
+        "operationId": "tree_api_tree_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tree"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions": {
+      "post": {
+        "summary": "Launch",
+        "operationId": "launch_api_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNode"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/close": {
+      "post": {
+        "summary": "Close Session",
+        "operationId": "close_session_api_sessions__session_id__close_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects": {
+      "post": {
+        "summary": "Add Project",
+        "operationId": "add_project_api_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddProjectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectConflictBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectConflictBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectConflictBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectConflictBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worktrees": {
+      "post": {
+        "summary": "Create Worktree",
+        "operationId": "create_worktree_api_worktrees_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorktreeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWorktree"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worktrees/{project}/{worktree}/trash": {
+      "post": {
+        "summary": "Trash Worktree",
+        "operationId": "trash_worktree_api_worktrees__project___worktree__trash_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "worktree",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Worktree"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashRequest",
+                "default": {
+                  "confirmed": false,
+                  "allow_dirty": false
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashConflictBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worktrees/{project}/{worktree}/diff": {
+      "get": {
+        "summary": "Worktree Diff",
+        "operationId": "worktree_diff_api_worktrees__project___worktree__diff_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "worktree",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Worktree"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDiff"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worktrees/{project}/{worktree}/file": {
+      "get": {
+        "summary": "Worktree File",
+        "operationId": "worktree_file_api_worktrees__project___worktree__file_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "worktree",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Worktree"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dev-apps/{project}/{worktree}/start": {
+      "post": {
+        "summary": "Start Dev App",
+        "operationId": "start_dev_app_api_dev_apps__project___worktree__start_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "worktree",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Worktree"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedDevApp"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevAppConflictBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dev-apps/{project}/{worktree}/stop": {
+      "post": {
+        "summary": "Stop Dev App",
+        "operationId": "stop_dev_app_api_dev_apps__project___worktree__stop_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "worktree",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Worktree"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/refresh": {
+      "post": {
+        "summary": "Refresh",
+        "operationId": "refresh_api_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AddProjectInput": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LocalProjectSourceInput"
+              },
+              {
+                "$ref": "#/components/schemas/GitHubProjectSourceInput"
+              }
+            ],
+            "title": "Source",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "github": "#/components/schemas/GitHubProjectSourceInput",
+                "local": "#/components/schemas/LocalProjectSourceInput"
+              }
+            }
+          },
+          "worktree_root": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "path"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worktree Root"
+          },
+          "setup_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Cmd"
+          },
+          "dev_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Cmd"
+          },
+          "archive_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Cmd"
+          },
+          "single_instance": {
+            "type": "boolean",
+            "title": "Single Instance",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "source"],
+        "title": "AddProjectInput"
+      },
+      "AlreadyRunning": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "const": "already_running",
+            "title": "Reason"
+          },
+          "worktree": {
+            "type": "string",
+            "title": "Worktree"
+          }
+        },
+        "type": "object",
+        "required": ["reason", "worktree"],
+        "title": "AlreadyRunning"
+      },
+      "Artifact": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["markdown", "plaintext"],
+            "title": "Kind"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": ["path", "kind", "content"],
+        "title": "Artifact"
+      },
+      "ConfirmationRequired": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "confirmation_required",
+            "title": "Code"
+          },
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "worktree": {
+            "type": "string",
+            "title": "Worktree"
+          }
+        },
+        "type": "object",
+        "required": ["code", "project", "worktree"],
+        "title": "ConfirmationRequired"
+      },
+      "CreateWorktreeRequest": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "branch": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Branch"
+          },
+          "base": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Base",
+            "default": "origin/main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["project", "branch"],
+        "title": "CreateWorktreeRequest"
+      },
+      "CreatedWorktree": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "branch": {
+            "type": "string",
+            "title": "Branch"
+          },
+          "missing": {
+            "type": "boolean",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": ["project", "name", "path", "branch", "missing"],
+        "title": "CreatedWorktree",
+        "description": "Not a `tree.WorktreeNode`: the checkout is brand new, so nothing git-derived is unknown."
+      },
+      "DevApp": {
+        "properties": {
+          "session": {
+            "type": "string",
+            "title": "Session"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["live", "exited"],
+            "title": "State"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          }
+        },
+        "type": "object",
+        "required": ["session", "state", "port"],
+        "title": "DevApp"
+      },
+      "DevAppConflictBody": {
+        "properties": {
+          "detail": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlreadyRunning"
+              },
+              {
+                "$ref": "#/components/schemas/SingleInstance"
+              }
+            ],
+            "title": "Detail",
+            "discriminator": {
+              "propertyName": "reason",
+              "mapping": {
+                "already_running": "#/components/schemas/AlreadyRunning",
+                "single_instance": "#/components/schemas/SingleInstance"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": ["detail"],
+        "title": "DevAppConflictBody"
+      },
+      "DevAppRunning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "dev_app_running",
+            "title": "Code"
+          },
+          "session": {
+            "type": "string",
+            "title": "Session"
+          }
+        },
+        "type": "object",
+        "required": ["code", "session"],
+        "title": "DevAppRunning"
+      },
+      "DiffLine": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["context", "add", "del"],
+            "title": "Kind"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "old_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old N"
+          },
+          "new_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New N"
+          }
+        },
+        "type": "object",
+        "required": ["kind", "content", "old_n", "new_n"],
+        "title": "DiffLine"
+      },
+      "DirtyWorktree": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "dirty_worktree",
+            "title": "Code"
+          },
+          "dirty": {
+            "type": "boolean",
+            "const": true,
+            "title": "Dirty"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": ["code", "dirty", "message"],
+        "title": "DirtyWorktree"
+      },
+      "FileDiff": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "old_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Path"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["modified", "added", "deleted", "renamed", "untracked"],
+            "title": "Status"
+          },
+          "binary": {
+            "type": "boolean",
+            "title": "Binary"
+          },
+          "additions": {
+            "type": "integer",
+            "title": "Additions"
+          },
+          "deletions": {
+            "type": "integer",
+            "title": "Deletions"
+          },
+          "hunks": {
+            "items": {
+              "$ref": "#/components/schemas/Hunk"
+            },
+            "type": "array",
+            "title": "Hunks"
+          }
+        },
+        "type": "object",
+        "required": ["path", "old_path", "status", "binary", "additions", "deletions", "hunks"],
+        "title": "FileDiff"
+      },
+      "GitHubProjectSourceInput": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "github",
+            "title": "Kind"
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Repository"
+          },
+          "destination": {
+            "type": "string",
+            "format": "path",
+            "title": "Destination"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind", "repository", "destination"],
+        "title": "GitHubProjectSourceInput"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status"
+          },
+          "env": {
+            "type": "string",
+            "title": "Env"
+          },
+          "socket": {
+            "type": "string",
+            "title": "Socket"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "tmux_alive": {
+            "type": "boolean",
+            "title": "Tmux Alive"
+          }
+        },
+        "type": "object",
+        "required": ["status", "env", "socket", "port", "tmux_alive"],
+        "title": "Health"
+      },
+      "Hunk": {
+        "properties": {
+          "header": {
+            "type": "string",
+            "title": "Header"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": ["header", "lines"],
+        "title": "Hunk"
+      },
+      "LaunchPreset": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "launch": {
+            "type": "string",
+            "title": "Launch"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["agent", "terminal"],
+            "title": "Kind",
+            "default": "agent"
+          }
+        },
+        "type": "object",
+        "required": ["name", "launch"],
+        "title": "LaunchPreset",
+        "description": "A named opaque process recipe; Depot never interprets its command."
+      },
+      "LaunchRequest": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "worktree": {
+            "type": "string",
+            "title": "Worktree"
+          },
+          "launcher": {
+            "type": "string",
+            "title": "Launcher"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["project", "worktree", "launcher"],
+        "title": "LaunchRequest"
+      },
+      "LocalProjectSourceInput": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "local",
+            "title": "Kind"
+          },
+          "path": {
+            "type": "string",
+            "format": "path",
+            "title": "Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["kind", "path"],
+        "title": "LocalProjectSourceInput"
+      },
+      "Ok": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": ["ok"],
+        "title": "Ok"
+      },
+      "Project": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "repo": {
+            "type": "string",
+            "format": "path",
+            "title": "Repo"
+          },
+          "worktree_root": {
+            "type": "string",
+            "format": "path",
+            "title": "Worktree Root"
+          },
+          "setup_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Cmd"
+          },
+          "dev_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Cmd"
+          },
+          "archive_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Cmd"
+          },
+          "single_instance": {
+            "type": "boolean",
+            "title": "Single Instance",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": ["name", "repo", "worktree_root"],
+        "title": "Project"
+      },
+      "ProjectConflict": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": ["code", "message"],
+        "title": "ProjectConflict",
+        "description": "`PROJECT_ERROR_STATUS` picks the status from `code`; `message` is free-form registry text."
+      },
+      "ProjectConflictBody": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ProjectConflict"
+          }
+        },
+        "type": "object",
+        "required": ["detail"],
+        "title": "ProjectConflictBody"
+      },
+      "ProjectNode": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "repo": {
+            "type": "string",
+            "title": "Repo"
+          },
+          "dev": {
+            "type": "boolean",
+            "title": "Dev"
+          },
+          "worktrees": {
+            "items": {
+              "$ref": "#/components/schemas/WorktreeNode"
+            },
+            "type": "array",
+            "title": "Worktrees"
+          }
+        },
+        "type": "object",
+        "required": ["name", "repo", "dev", "worktrees"],
+        "title": "ProjectNode"
+      },
+      "SessionNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "worktree": {
+            "type": "string",
+            "title": "Worktree"
+          },
+          "tmux_session": {
+            "type": "string",
+            "title": "Tmux Session"
+          },
+          "launcher": {
+            "type": "string",
+            "title": "Launcher"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["agent", "terminal"],
+            "title": "Kind"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "live": {
+            "type": "boolean",
+            "title": "Live"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["live", "exited", "missing"],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project",
+          "worktree",
+          "tmux_session",
+          "launcher",
+          "provider",
+          "kind",
+          "created_at",
+          "closed_at",
+          "last_seen_at",
+          "live",
+          "state"
+        ],
+        "title": "SessionNode",
+        "description": "A persisted or ephemeral session row plus its liveness against the tmux socket."
+      },
+      "SingleInstance": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "const": "single_instance",
+            "title": "Reason"
+          },
+          "running_worktree": {
+            "type": "string",
+            "title": "Running Worktree"
+          }
+        },
+        "type": "object",
+        "required": ["reason", "running_worktree"],
+        "title": "SingleInstance"
+      },
+      "StartedDevApp": {
+        "properties": {
+          "session": {
+            "type": "string",
+            "title": "Session"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "state": {
+            "type": "string",
+            "const": "live",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": ["session", "port", "state"],
+        "title": "StartedDevApp",
+        "description": "Narrower than `tree.DevApp`: a start that returns 201 always bound a port and is live."
+      },
+      "TrashConflictBody": {
+        "properties": {
+          "detail": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmationRequired"
+              },
+              {
+                "$ref": "#/components/schemas/DirtyWorktree"
+              },
+              {
+                "$ref": "#/components/schemas/DevAppRunning"
+              }
+            ],
+            "title": "Detail",
+            "discriminator": {
+              "propertyName": "code",
+              "mapping": {
+                "confirmation_required": "#/components/schemas/ConfirmationRequired",
+                "dev_app_running": "#/components/schemas/DevAppRunning",
+                "dirty_worktree": "#/components/schemas/DirtyWorktree"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": ["detail"],
+        "title": "TrashConflictBody"
+      },
+      "TrashRequest": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "allow_dirty": {
+            "type": "boolean",
+            "title": "Allow Dirty",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TrashRequest"
+      },
+      "Tree": {
+        "properties": {
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectNode"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "unassigned_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionNode"
+            },
+            "type": "array",
+            "title": "Unassigned Sessions"
+          },
+          "launchers": {
+            "items": {
+              "$ref": "#/components/schemas/LaunchPreset"
+            },
+            "type": "array",
+            "title": "Launchers"
+          }
+        },
+        "type": "object",
+        "required": ["projects", "unassigned_sessions", "launchers"],
+        "title": "Tree"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": ["loc", "msg", "type"],
+        "title": "ValidationError"
+      },
+      "WorktreeDiff": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileDiff"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": ["files"],
+        "title": "WorktreeDiff"
+      },
+      "WorktreeNode": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dirty"
+          },
+          "ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ahead"
+          },
+          "behind": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behind"
+          },
+          "missing": {
+            "type": "boolean",
+            "title": "Missing"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionNode"
+            },
+            "type": "array",
+            "title": "Sessions"
+          },
+          "dev_app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevApp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "branch",
+          "dirty",
+          "ahead",
+          "behind",
+          "missing",
+          "sessions",
+          "dev_app"
+        ],
+        "title": "WorktreeNode",
+        "description": "``missing`` discriminates: when it is true every git-derived field below is null."
+      }
+    }
+  }
+}

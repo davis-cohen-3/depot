@@ -1,6 +1,4 @@
-# No typecheck step: no typechecker is configured yet (code is fully type-hinted but
-# unenforced) — add mypy/pyright + a `typecheck` step as a deliberate decision, not mechanically.
-GATE_STEPS  = format lint test web-check
+GATE_STEPS  = format lint test contract-check web-check typecheck
 SETUP_STEPS = deps web-deps
 
 deps:
@@ -12,6 +10,12 @@ web-deps:
 web-check:
 	cd web && npm run format && npm run lint && npm run typecheck && npx vitest run && npm run build
 
+# The load-bearing half of the generated API contract: regenerate the schema + payload types into
+# a temp dir and fail on any difference from the committed pair. Without this, a route can change
+# while the stale committed types keep compiling — which is exactly today's silent drift.
+contract-check:
+	./scripts/contract-sync.sh --check
+
 format:
 	uv run ruff format --check src tests
 
@@ -21,7 +25,13 @@ lint:
 test:
 	uv run pytest -q
 
-.PHONY: daemon-dev deploy install serve-setup web-build
+typecheck:
+	uv run mypy src
+
+.PHONY: contract-sync daemon-dev deploy install serve-setup web-build
+
+contract-sync:
+	./scripts/contract-sync.sh
 
 daemon-dev:
 	DEPOT_ENV=dev uv run python -m depot.daemon --reload

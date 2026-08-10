@@ -18,8 +18,7 @@ TUI is retired and removed. Depth on demand: `agent_docs/` (start at its README)
 Python 3.12 (`.python-version`) · uv (package manager + lockfile) · FastAPI + uvicorn +
 WebSockets · tmux (session substrate) · SQLite (operational state) · pydantic (input models) ·
 pyyaml (registry). Frontend `web/`: React + Vite + TypeScript PWA, xterm.js terminals.
-Checks: ruff + pytest (backend); prettier + eslint + tsc + vitest (frontend). No Python
-typechecker configured yet.
+Checks: ruff + pytest + mypy (backend); prettier + eslint + tsc + vitest (frontend).
 
 ## Structure map
 - `src/depot/` — CLI + shared services: `cli.py` (doctor/install/project/workspace),
@@ -49,13 +48,17 @@ typechecker configured yet.
 - **Bootstrap a fresh clone/worktree:** `make setup`. Manual prerequisite:
   `~/.config/depot/projects.yaml` must exist — copy `config/projects.example.yaml` and edit
   paths (`load_projects` raises `FileNotFoundError` without it).
+- **Changed an `/api/*` response model?** `make contract-sync` — `web/src/api-schema.json` and
+  `web/src/api-types.ts` are generated and committed; never hand-edit them. The gate's
+  `contract-check` step regenerates and fails on any drift.
 - **Dev daemon:** `make daemon-dev` (port 33769, tmux socket `depot-dev`, auto-reload).
   Prod install/redeploy: `make install` / `make deploy` (`agent_docs/deployment.md`).
 - **CLI:** `uv run depot {doctor,install,project,workspace} …`.
 
 ## Conventions (enforced here)
-- `from __future__ import annotations` + full type hints on every file (not gate-enforced —
-  no typechecker yet; see `make/gate.mk`).
+- `from __future__ import annotations` + full type hints on every file. The hints are
+  gate-enforced by `mypy --strict` over `src/` (`tests/` is not typechecked yet); the future
+  import itself is convention.
 - Frozen dataclasses for value objects (`Project`, `Profile`, `Worktree`, `DaemonEnv`, store
   rows); pydantic models with `extra="forbid"` for external inputs (CLI JSON, API bodies).
 - Fallible sync operations return `(bool, str)`, not exceptions (`create_worktree`,

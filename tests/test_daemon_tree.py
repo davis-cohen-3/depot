@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import fields
 from pathlib import Path
 
 from depot.config import LaunchPreset, Project
@@ -87,14 +88,12 @@ def test_tree_projects_worktree_and_multiple_sessions_without_semantic_fields(
             {"native": LaunchPreset("native", "sleep 30", "native", "agent")},
         )
 
-        worktree = tree["projects"][0]["worktrees"][0]
-        assert {item["id"] for item in worktree["sessions"]} == {"one", "two"}
-        assert worktree["missing"] is False
-        assert "workspace_id" not in worktree
-        assert "memory_initialized" not in worktree
-        assert "setup" not in worktree
-        assert "archived" not in worktree
-        assert tree["unassigned_sessions"] == []
+        worktree = tree.projects[0].worktrees[0]
+        assert {item.id for item in worktree.sessions} == {"one", "two"}
+        assert worktree.missing is False
+        node_fields = {field.name for field in fields(worktree)}
+        assert node_fields.isdisjoint({"workspace_id", "memory_initialized", "setup", "archived"})
+        assert tree.unassigned_sessions == []
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
 
@@ -110,8 +109,8 @@ def test_tree_keeps_unknown_tagged_session_unassigned(tmp_path: Path) -> None:
     try:
         tree = build_tree(store, socket, [project], {})
 
-        assert tree["unassigned_sessions"][0]["id"] == "orphan-id"
-        assert tree["unassigned_sessions"][0]["tmux_session"] == "orphan"
-        assert tree["unassigned_sessions"][0]["kind"] == "terminal"
+        assert tree.unassigned_sessions[0].id == "orphan-id"
+        assert tree.unassigned_sessions[0].tmux_session == "orphan"
+        assert tree.unassigned_sessions[0].kind == "terminal"
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)

@@ -6,6 +6,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -14,9 +15,13 @@ _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _MAX_UNTRACKED_BYTES = 1_000_000
 
 
+LineKind = Literal["context", "add", "del"]
+FileStatus = Literal["modified", "added", "deleted", "renamed", "untracked"]
+
+
 @dataclass(frozen=True)
 class DiffLine:
-    kind: str  # "context" | "add" | "del"
+    kind: LineKind
     content: str
     old_n: int | None
     new_n: int | None
@@ -32,7 +37,7 @@ class Hunk:
 class FileDiff:
     path: str
     old_path: str | None
-    status: str
+    status: FileStatus
     binary: bool
     additions: int
     deletions: int
@@ -89,7 +94,7 @@ def _parse_file(lines: list[str]) -> FileDiff:
     plus_path: str | None = None
     rename_from: str | None = None
     rename_to: str | None = None
-    status = "modified"
+    status: FileStatus = "modified"
     binary = False
     hunks: list[Hunk] = []
     header: str | None = None

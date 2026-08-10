@@ -1,122 +1,33 @@
-export interface SessionNode {
-  id: string;
-  project: string;
-  worktree: string;
-  tmux_session: string;
-  launcher: string;
-  provider: string | null;
-  kind: 'agent' | 'terminal';
-  created_at: string;
-  closed_at: string | null;
-  last_seen_at: string | null;
-  live: boolean;
-  state: 'live' | 'exited' | 'missing';
-}
+import type { components } from './api-types.ts';
 
-export interface DevApp {
-  session: string;
-  state: 'live' | 'exited' | 'missing';
-  port: number | null;
-}
+// Every payload shape below is the generated one — see api-types.ts, regenerated from the
+// daemon's OpenAPI document by `make contract-sync` and diffed by the gate's contract-check.
+type Schemas = components['schemas'];
 
-export interface WorktreeNode {
-  name: string;
-  path: string | null;
-  branch: string | null;
-  dirty: boolean | null;
-  ahead: number | null;
-  behind: number | null;
-  missing: boolean;
-  sessions: SessionNode[];
-  dev_app: DevApp | null;
-}
+export type SessionNode = Schemas['SessionNode'];
+export type DevApp = Schemas['DevApp'];
+export type WorktreeNode = Schemas['WorktreeNode'];
+export type ProjectNode = Schemas['ProjectNode'];
+export type Launcher = Schemas['LaunchPreset'];
+export type Tree = Schemas['Tree'];
+export type DiffLine = Schemas['DiffLine'];
+export type DiffHunk = Schemas['Hunk'];
+export type FileDiff = Schemas['FileDiff'];
+export type WorktreeDiff = Schemas['WorktreeDiff'];
+export type Artifact = Schemas['Artifact'];
+export type ProjectSource = Schemas['AddProjectInput']['source'];
+export type AddProjectInput = Schemas['AddProjectInput'];
+export type RegisteredProject = Schemas['Project'];
+export type CreatedWorktree = Schemas['CreatedWorktree'];
+export type StartedDevApp = Schemas['StartedDevApp'];
 
-export interface ProjectNode {
-  name: string;
-  repo: string;
-  dev: boolean;
-  worktrees: WorktreeNode[];
-}
-
-export interface Launcher {
-  name: string;
-  launch: string;
-  provider: string | null;
-  kind: 'agent' | 'terminal';
-}
-
-export interface Tree {
-  projects: ProjectNode[];
-  unassigned_sessions: SessionNode[];
-  launchers: Launcher[];
-}
-
-export interface DevConflict {
-  reason: string;
-  running_worktree?: string;
-  worktree?: string;
-}
-
-export interface ConflictDetail {
-  code?: string;
-  reason?: string;
-  message?: string;
-  project?: string;
-  worktree?: string;
-  session?: string;
-  dirty?: boolean;
-}
-
-export interface DiffLine {
-  kind: 'context' | 'add' | 'del';
-  content: string;
-  old_n: number | null;
-  new_n: number | null;
-}
-
-export interface DiffHunk {
-  header: string;
-  lines: DiffLine[];
-}
-
-export interface FileDiff {
-  path: string;
-  old_path: string | null;
-  status: string;
-  binary: boolean;
-  additions: number;
-  deletions: number;
-  hunks: DiffHunk[];
-}
-
-export interface WorktreeDiff {
-  files: FileDiff[];
-}
-
-export interface Artifact {
-  path: string;
-  kind: 'markdown' | 'plaintext';
-  content: string;
-}
-
-export type ProjectSource =
-  { kind: 'local'; path: string } | { kind: 'github'; repository: string; destination: string };
-
-export interface AddProjectInput {
-  name: string;
-  source: ProjectSource;
-  worktree_root?: string;
-  dev_cmd?: string;
-  single_instance?: boolean;
-}
-
-export interface RegisteredProject {
-  name: string;
-  repo: string;
-  worktree_root: string;
-  dev_cmd: string | null;
-  single_instance: boolean;
-}
+// The 409 `detail` bodies, generated like everything else. Kept per-route rather than merged:
+// `ProjectConflict.code` is an open `string`, so folding it in would make every `=== '…'` test on
+// the trash union compile regardless of typos.
+export type TrashConflict = Schemas['TrashConflictBody']['detail'];
+export type DevConflict = Schemas['DevAppConflictBody']['detail'];
+export type ProjectConflict = Schemas['ProjectConflict'];
+export type ConflictDetail = TrashConflict | DevConflict | ProjectConflict;
 
 async function post(url: string, body?: object): Promise<Response> {
   const response = await fetch(url, {
@@ -131,16 +42,16 @@ async function post(url: string, body?: object): Promise<Response> {
   return response;
 }
 
-// A 409 carries a typed `detail` the UI can branch on (mirroring startDevApp's conflict shape);
-// anything unparseable falls back to a plain error string.
+// A 409 carries a typed `detail` the UI can branch on; a route that raises a plain-string detail
+// (or anything unparseable) falls back to an error string.
 async function conflictError(url: string, response: Response): Promise<Error> {
   const text = await response.text();
   try {
     const detail = (JSON.parse(text) as { detail?: ConflictDetail | string }).detail;
     if (detail && typeof detail === 'object') {
-      const error = new Error(
-        `${url} conflict: ${detail.code ?? detail.reason ?? 'conflict'}`,
-      ) as Error & { detail: ConflictDetail };
+      const error = new Error(`${url} conflict: ${conflictLabel(detail)}`) as Error & {
+        detail: ConflictDetail;
+      };
       error.detail = detail;
       return error;
     }
@@ -149,6 +60,12 @@ async function conflictError(url: string, response: Response): Promise<Error> {
     // not JSON — fall through to the raw body
   }
   return new Error(`${url} failed: 409 ${text}`);
+}
+
+// The two discriminator families are disjoint, so only a presence test reads across both; the
+// tail covers a parsed body that matches neither.
+function conflictLabel(detail: ConflictDetail): string {
+  return ('code' in detail ? detail.code : detail.reason) ?? 'conflict';
 }
 
 export async function fetchTree(): Promise<Tree> {
@@ -181,10 +98,10 @@ export async function createWorktree(
   project: string,
   branch: string,
   base = 'origin/main',
-): Promise<WorktreeNode> {
+): Promise<CreatedWorktree> {
   return (await post('/api/worktrees', { project, branch, base }).then((response) =>
     response.json(),
-  )) as WorktreeNode;
+  )) as CreatedWorktree;
 }
 
 export async function trashWorktree(
@@ -206,7 +123,7 @@ function devAppPath(project: string, worktree: string, suffix: string): string {
   return `/api/dev-apps/${encodeURIComponent(project)}/${encodeURIComponent(worktree)}/${suffix}`;
 }
 
-export async function startDevApp(project: string, worktree: string): Promise<DevApp> {
+export async function startDevApp(project: string, worktree: string): Promise<StartedDevApp> {
   const response = await fetch(devAppPath(project, worktree, 'start'), {
     method: 'POST',
   });
@@ -220,7 +137,7 @@ export async function startDevApp(project: string, worktree: string): Promise<De
   }
   if (!response.ok)
     throw new Error(`start dev app failed: ${response.status} ${await response.text()}`);
-  return (await response.json()) as DevApp;
+  return (await response.json()) as StartedDevApp;
 }
 
 export async function stopDevApp(project: string, worktree: string): Promise<void> {

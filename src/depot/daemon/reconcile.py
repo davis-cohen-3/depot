@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from depot.config import SessionKind
 from depot.daemon import tmux
 from depot.daemon.store import Session, Store
 
@@ -11,16 +12,15 @@ from depot.daemon.store import Session, Store
 def reconcile(store: Store, socket: str) -> None:
     now = datetime.now(timezone.utc).isoformat()
     tags = tmux.session_tags(socket)
-    live: dict[str, tuple[str, str]] = {}
+    live: dict[str, tuple[str, SessionKind]] = {}
     for session_name, tag in tags.items():
-        if tag.session_id and tag.kind in {"agent", "terminal"}:
+        if tag.session_id and tag.kind is not None:
             live[tag.session_id] = (session_name, tag.kind)
         elif tag.legacy_id:
             # Old tmux tags are read once so a daemon upgrade does not lose an attachable process.
             # The kind option is human-editable live truth; anything unrecognized adopts as
             # "agent" instead of crashing boot inside lifespan.
-            kind = tag.kind if tag.kind in {"agent", "terminal"} else "agent"
-            live[tag.legacy_id] = (session_name, kind)
+            live[tag.legacy_id] = (session_name, tag.kind or "agent")
 
     sessions = store.all_sessions()
     known_ids = {session.id for session in sessions}

@@ -39,12 +39,17 @@ def test_session_tags_read_new_and_migration_identity(socket: str) -> None:
     tmux.set_session_option(socket, "session-one", tmux.KIND_TAG, "agent")
     new(socket, "legacy")
     tmux.set_session_option(socket, "legacy", "@depot_chat_id", "old-id")
+    new(socket, "poisoned")
+    tmux.set_session_option(socket, "poisoned", tmux.SESSION_TAG, "id-poisoned")
+    tmux.set_session_option(socket, "poisoned", tmux.KIND_TAG, "banana")
     new(socket, "plain")
 
     tags = tmux.session_tags(socket)
 
     assert tags["session-one"] == tmux.SessionTags("id-one", "agent", None)
     assert tags["legacy"] == tmux.SessionTags(None, None, "old-id")
+    # The kind option is human-editable; anything outside the vocabulary reads as untagged.
+    assert tags["poisoned"] == tmux.SessionTags("id-poisoned", None, None)
     assert tags["plain"] == tmux.SessionTags(None, None, None)
 
 

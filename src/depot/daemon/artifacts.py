@@ -9,8 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from depot.daemon.confine import resolve_within
+
+ArtifactKind = Literal["markdown", "plaintext"]
 
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
 _MAX_FILE_BYTES = 2_000_000
@@ -28,7 +31,7 @@ class TooLarge(ValueError):
 @dataclass(frozen=True)
 class Artifact:
     path: str
-    kind: str  # "markdown" | "plaintext"
+    kind: ArtifactKind
     content: str
 
 
@@ -41,6 +44,8 @@ def read_artifact(root: Path, requested: str) -> Artifact:
     data = resolved.read_bytes()
     if b"\x00" in data[:_SNIFF_BYTES]:
         raise Unrenderable(requested)
-    kind = "markdown" if resolved.suffix.lower() in _MARKDOWN_SUFFIXES else "plaintext"
+    kind: ArtifactKind = (
+        "markdown" if resolved.suffix.lower() in _MARKDOWN_SUFFIXES else "plaintext"
+    )
     rel = resolved.relative_to(root.resolve())
     return Artifact(path=str(rel), kind=kind, content=data.decode("utf-8", "replace"))
