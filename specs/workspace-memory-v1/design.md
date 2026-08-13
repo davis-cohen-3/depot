@@ -1,3 +1,7 @@
+> **Superseded (2026-08-03):** Historical design only. Do not implement the workspace service,
+> provider adapters, semantic SQLite registry, or harness integration described here. Follow
+> [`specs/control-plane-v1/README.md`](../control-plane-v1/README.md) instead.
+
 # Depot workspace memory v1 design
 
 ## Approach

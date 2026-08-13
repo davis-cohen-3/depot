@@ -13,12 +13,10 @@ Start here (this index), then open only the docs relevant to the task. Don't rea
 ## What lives here
 - `architecture.md` — the system shape: layers, process/persistence/security boundaries,
   data flow, daemon/web/tmux relationships. Start here.
-- `code-map.md` — module-by-module ownership for `src/depot`, `src/depot/daemon`,
-  `src/depot/workspace`, and `web/src`.
+- `code-map.md` — module-by-module ownership for `src/depot`, `src/depot/daemon`, and `web/src`.
 - `glossary.md` — the domain language (the terms that mean something specific *here*).
-- `data-model.md` — portable `.workspace/` memory vs machine-local operational SQLite;
-  identity invariants.
-- `configuration.md` — the machine-local project/provider registry (`projects.yaml`).
+- `data-model.md` — Git/tmux truth, minimal operational SQLite, and optional file rendering.
+- `configuration.md` — the machine-local project/opaque-launcher registry (`projects.yaml`).
 - `deployment.md` — install, launchd, Tailscale, prod/dev environments, logs, updates.
 - `testing.md` — the quality gate, backend/frontend suites, tmux test isolation, real
   acceptance testing.

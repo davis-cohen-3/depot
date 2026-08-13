@@ -194,7 +194,7 @@ class ProjectRegistryService:
         resolved_worktree_root = (
             worktree_root.expanduser().resolve()
             if worktree_root is not None
-            else (self.home / "workspaces" / name).resolve()
+            else (self.home / "worktrees" / name).resolve()
         )
         if resolved_worktree_root.is_relative_to(resolved_repo) or resolved_repo.is_relative_to(
             resolved_worktree_root
@@ -214,13 +214,12 @@ class ProjectRegistryService:
                 "worktree_root": str(resolved_worktree_root),
                 "single_instance": single_instance,
             }
-            for key, value in (
-                ("setup_cmd", setup_cmd),
-                ("dev_cmd", dev_cmd),
-                ("archive_cmd", archive_cmd),
-            ):
-                if value is not None:
-                    configured[key] = value
+            if setup_cmd is not None:
+                configured["setup_cmd"] = setup_cmd
+            if dev_cmd is not None:
+                configured["dev_cmd"] = dev_cmd
+            if archive_cmd is not None:
+                configured["archive_cmd"] = archive_cmd
             projects[name] = configured
             _atomic_write(self.config_path, yaml.safe_dump(raw, sort_keys=False))
         return Project(

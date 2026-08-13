@@ -36,26 +36,26 @@ def _wait_dead(socket: str, session: str) -> None:
     raise AssertionError(f"{session} never went dead")
 
 
-# --- project_dev_workspaces --------------------------------------------------
+# --- project_dev_worktrees ---------------------------------------------------
 
 
-def test_project_dev_workspaces_returns_matching_workspace_names(socket: str) -> None:
+def test_project_dev_worktrees_returns_matching_worktree_names(socket: str) -> None:
     _new(socket, "dev-melting-v1--feat-x")
     _new(socket, "dev-melting-v1--main")
 
-    assert dev_servers.project_dev_workspaces(socket, "melting-v1") == ["feat-x", "main"]
+    assert dev_servers.project_dev_worktrees(socket, "melting-v1") == ["feat-x", "main"]
 
 
-def test_project_dev_workspaces_excludes_other_projects_and_non_dev(socket: str) -> None:
+def test_project_dev_worktrees_excludes_other_projects_and_non_dev(socket: str) -> None:
     _new(socket, "dev-melting-v1--main")
     _new(socket, "dev-melting-v2--main")
     _new(socket, "chat-abc")
 
-    assert dev_servers.project_dev_workspaces(socket, "melting-v1") == ["main"]
+    assert dev_servers.project_dev_worktrees(socket, "melting-v1") == ["main"]
 
 
-def test_project_dev_workspaces_is_empty_without_sessions(socket: str) -> None:
-    assert dev_servers.project_dev_workspaces(socket, "melting-v1") == []
+def test_project_dev_worktrees_is_empty_without_sessions(socket: str) -> None:
+    assert dev_servers.project_dev_worktrees(socket, "melting-v1") == []
 
 
 # --- all_dev_ports -----------------------------------------------------------
@@ -82,8 +82,8 @@ def test_start_dev_server_names_tags_and_injects_env(socket: str, tmp_path: Path
     ok, session = dev_servers.start_dev_server(
         socket,
         project=project(tmp_path),
-        workspace="feat-x",
-        workspace_path=str(tmp_path),
+        worktree="feat-x",
+        worktree_path=str(tmp_path),
         port=43123,
     )
 
@@ -96,16 +96,16 @@ def test_start_dev_server_names_tags_and_injects_env(socket: str, tmp_path: Path
         check=True,
     ).stdout
     assert "DEPOT_PORT=43123" in shown
-    assert "DEPOT_ROOT_PATH=/repo" in shown
-    assert "DEPOT_WORKSPACE_NAME=feat-x" in shown
+    assert "DEPOT_PROJECT=melting-v1" in shown
+    assert "DEPOT_WORKTREE=feat-x" in shown
 
 
 def test_start_dev_server_keeps_dead_pane_inspectable(socket: str, tmp_path: Path) -> None:
     ok, session = dev_servers.start_dev_server(
         socket,
         project=project(tmp_path, dev_cmd="sh -c 'sleep 0.3; exit 1'"),
-        workspace="crash",
-        workspace_path=str(tmp_path),
+        worktree="crash",
+        worktree_path=str(tmp_path),
         port=43124,
     )
     assert ok is True
@@ -121,8 +121,8 @@ def test_start_dev_server_duplicate_name_reports_failure(socket: str, tmp_path: 
     ok, error = dev_servers.start_dev_server(
         socket,
         project=project(tmp_path),
-        workspace="dup",
-        workspace_path=str(tmp_path),
+        worktree="dup",
+        worktree_path=str(tmp_path),
         port=43125,
     )
 
@@ -149,8 +149,8 @@ def test_dev_server_status_reports_running_with_port(socket: str, tmp_path: Path
     _, session = dev_servers.start_dev_server(
         socket,
         project=project(tmp_path),
-        workspace="main",
-        workspace_path=str(tmp_path),
+        worktree="main",
+        worktree_path=str(tmp_path),
         port=43126,
     )
 
@@ -163,8 +163,8 @@ def test_dev_server_status_reports_crashed_after_exit(socket: str, tmp_path: Pat
     _, session = dev_servers.start_dev_server(
         socket,
         project=project(tmp_path, dev_cmd="sh -c 'sleep 0.3; exit 1'"),
-        workspace="main",
-        workspace_path=str(tmp_path),
+        worktree="main",
+        worktree_path=str(tmp_path),
         port=43127,
     )
     _wait_dead(socket, session)

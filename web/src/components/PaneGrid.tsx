@@ -10,7 +10,7 @@ interface PaneGridProps {
 
 export function PaneGrid({ panes, onClose }: PaneGridProps) {
   if (panes.length === 0) {
-    return <main className="grid empty">select a chat from the tree</main>;
+    return <main className="grid empty">select a session from the tree</main>;
   }
   return (
     <main className="grid" data-count={panes.length}>
@@ -21,7 +21,7 @@ export function PaneGrid({ panes, onClose }: PaneGridProps) {
               key={pane.id}
               paneId={pane.id}
               project={pane.project}
-              workspace={pane.workspace}
+              worktree={pane.worktree}
               title={pane.title}
               onClose={onClose}
             />
@@ -33,7 +33,7 @@ export function PaneGrid({ panes, onClose }: PaneGridProps) {
               key={pane.id}
               paneId={pane.id}
               project={pane.project}
-              workspace={pane.workspace}
+              worktree={pane.worktree}
               title={pane.title}
               onClose={onClose}
             />

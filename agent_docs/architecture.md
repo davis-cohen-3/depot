@@ -1,92 +1,61 @@
 # Architecture
 
-Depot is a local-first cockpit for git worktrees, agent chats, and dev servers. One
-long-running daemon owns orchestration and state; agents run natively inside tmux; a PWA
-renders it all. Opening Depot never starts an agent process.
+Depot is a local-first operational cockpit. Git worktrees and tagged tmux sessions are live truth;
+the daemon keeps only metadata that those systems cannot reconstruct cleanly.
 
-## Layers
+```text
+Browser PWA ── HTTP + WebSocket ── FastAPI daemon ── git / tmux
+       │                              │
+       └── private Tailscale Serve ───┘
 
-```
-Browser (web/ PWA, xterm.js)          phone via Tailscale Serve (tailnet-only)
-        │  HTTP + WebSocket (127.0.0.1:33768 prod / :33769 dev)
-Daemon  (src/depot/daemon/ — FastAPI/uvicorn, launchd-supervised in prod)
-        │  subprocess: tmux -L <socket> / git / gh / setup scripts
-tmux server (socket `depot` prod / `depot-dev` dev)
-        └─ sessions: chat-<id8> (agent CLIs) · dev-<project>--<ws> · plain shells
+git worktrees: repository/files/Git state
+tmux socket: native sessions and dev applications
+SQLite: stable session metadata only
 ```
 
-Beside the daemon, `depot` (src/depot/cli.py) is a short-lived CLI process — doctor /
-install / project add / workspace memory ops — sharing the same service modules and state
-files. The web UI is static files served by the daemon; there is no other server.
+## Runtime boundary
 
-## Process boundaries
+The daemon treats every provider and harness as opaque. A `LaunchPreset` supplies a command,
+optional provider label, and kind. An explicit user action starts that command in the selected Git
+worktree with a tagged tmux session. Depot does not resolve executables, inspect process output,
+seed prompts, write transcripts, invoke hooks/skills/workflows, or own `.workspace/` files.
 
-- **Daemon ↔ agents:** agents are ordinary processes inside tmux sessions. The daemon
-  launches them (profile `launch` templates), observes them (pane state + captured output),
-  and types into them (guarded `send-keys`) — it never owns them as child processes, so a
-  daemon restart loses nothing: boot **reconciliation** re-matches SQLite chat rows to live
-  sessions by the `@depot_chat_id` tmux tag, closing dead rows and adopting unknown live
-  sessions.
-- **Prod ↔ dev:** separate ports, tmux sockets, and state dirs (see
-  [deployment.md](deployment.md)); the two never see each other's sessions.
-- **Terminal path:** the browser's xterm attaches over `/ws/term/{target}`; the daemon spawns
-  a private tmux *viewer session* grouped onto the target and bridges its pty to the
-  WebSocket (`bridge.py`, bounded queue backpressure). Only sessions tagged `@depot_chat_id`
-  or `@depot_dev` are viewable.
+`Session` is the primary UI/domain object. Multiple sessions may attach to one worktree. A daemon
+restart reconciles stable session rows with `@depot_session_id` and `@depot_kind`; unknown tagged
+sessions are adopted as unassigned and are never killed merely for being unknown. `@depot_chat_id`
+is read only as a migration fallback for existing local state.
 
-## Data flow
+Dev applications are separate tagged tmux sessions named `dev-<project>--<worktree>`. They receive
+`DEPOT_ENV`, `DEPOT_PROJECT`, `DEPOT_WORKTREE`, and deterministic `DEPOT_PORT`; their state is
+generic live/exited/missing and is never classified semantically.
 
-- UI actions → REST (`/api/…`); the full tree (projects → workspaces → chats, plus profile
-  availability) is one `GET /api/tree` recomputed live from the registry + git + tmux + SQLite.
-- Live updates ← `/ws/events` (lossy per-subscriber queues): `tree_changed` plus streamed
-  setup/dev-server output lines; clients refetch the tree on change.
-- A background **monitor** ticks ~1.5s per agent chat: pane state + ANSI-stripped output tail
-  → `classify.py` (running / idle / needs-input / done / crashed) → state transitions in
-  SQLite → ntfy push on needs-input/done (metadata-only), and delivers queued `send_keys`
-  seeds once the session is ready.
-- Worktree lifecycle: create (git worktree add + async setup run, output streamed), archive /
-  unarchive (state-only flag), trash (archive_cmd → guarded chat kills → `git worktree
-  remove --force`), PR create/status via `gh`.
+## Canonical surface
 
-## Persistence boundaries (details in [data-model.md](data-model.md))
+The daemon exposes `/api/health`, `/api/tree`, session launch/close, Git worktree create/trash,
+confined file and diff reads, dev-app start/stop, `/ws/events`, and `/ws/term/{target}`. The web
+shell never launches on load, tree refresh, pane restore, or service-worker update.
 
-- **Machine-local operational state:** `~/.local/state/depot[-dev]/` — SQLite `depot.db`
-  (chats, transitions, workspace registry, setup runs) + logs. Disposable in principle;
-  reconciliation and re-derivation (e.g. `ports.py`) are designed around that.
-- **Portable workspace memory:** `.workspace/` inside each worktree — travels with the
-  checkout, never committed (ignored via `.git/info/exclude`).
-- **Machine-local config:** `~/.config/depot/projects.yaml` (see
-  [configuration.md](configuration.md)).
-- Code truth stays in git worktrees themselves; Depot stores no copy of it.
+## Persistence
 
-## Security boundary
+Fresh state creates only the operational `chats` SQLite substrate. Its legacy physical column names
+are mapped at the store boundary to `Session` fields:
 
-Threat model: the terminal WebSocket types keystrokes into bypass-permissions agents, so the
-network surface is kept private and the keystroke path narrow. (Auth model: ADR 0002.)
+```text
+id, project, worktree, tmux_session, launcher, provider, kind,
+created_at, closed_at, last_seen_at
+```
 
-- Daemon binds `127.0.0.1` only. Remote access is Tailscale Serve, **tailnet-only — Funnel
-  is forbidden** and `scripts/serve-setup.sh` fails closed unless it proves Funnel off.
-- `OriginHostGuard` middleware allowlists Host and Origin (localhost + `DEPOT_TS_HOST`),
-  rejects duplicate headers, and requires Origin on unsafe methods and WS upgrades.
-- Keystroke injection guards: `send-keys -l --` (literal, never key names); queued seeds
-  sanitized (`sanitize_seed` collapses CR/LF/ESC/Ctrl); `{prompt}` templates must be unquoted
-  (rejected at config load).
-- Guarded kills: only tmux sessions whose `@depot_chat_id` / `@depot_dev` tag matches the
-  record being closed are destroyed; trash re-checks `dev_session_live` right before the
-  forced worktree removal (TOCTOU) and kills before tombstoning.
-- Read paths are confined: artifact/file reads resolve inside the worktree root
-  (`confine.py` — absolute/`..`/symlink escapes rejected); setup-log reads are pinned under
-  the state dir.
-- Push notifications are metadata-only by construction — pane output never reaches the
-  builder (`notify.py`).
+An existing database with retired tables/columns is opened additively and left readable for safe
+forward migration. New code does not read or write workspace registries, setup runs, transitions,
+notification deduplication, pending seeds, archive flags, or tombstones.
 
-## Key invariants
+## Security and lifecycle
 
-- `DEPOT_PORT` is re-derivable without stored state (`ports.py` hash-seeded) — cleanup can
-  agree with a start it never saw.
-- The `DEPOT_*` env contract reaches every `setup_cmd`/`dev_cmd`/`archive_cmd`; the scripts
-  in `projects/` depend on it unconditionally.
-- `single_instance` is enforced server-side in the daemon (per-project start lock), and
-  per-(project, workspace) mutexes serialize create/archive/trash/launch.
-- **Archive ≠ trash:** archive is a reversible flag (no script, nothing removed); trash runs
-  `archive_cmd` then force-removes the worktree — the only destructive path.
+The daemon binds locally; Tailscale Serve is the private remote gateway and Funnel is forbidden.
+`OriginHostGuard` requires the exact allowed Host and Origin for unsafe HTTP and all WebSocket
+upgrades, rejects duplicates, and fails closed. Terminal viewers attach only to Depot-owned tags,
+keystrokes are passed as WebSocket bytes, file reads are confined beneath the selected worktree,
+and trash requires confirmation plus dirty/dev/ownership guards before `git worktree remove --force`.
+
+`.workspace/` is optional untracked Markdown. Depot neither initializes, validates, repairs,
+checkpoints, synchronizes, nor requires it.

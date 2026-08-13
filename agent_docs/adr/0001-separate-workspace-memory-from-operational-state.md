@@ -1,12 +1,16 @@
 ---
 number: 0001
 title: Separate portable workspace memory from Depot operational state
-status: accepted
+status: superseded-by 0004
 date: 2026-07-18
 supersedes:
 ---
 
 # 0001. Separate portable workspace memory from Depot operational state
+
+> Superseded by [ADR 0004](./0004-harness-agnostic-operational-control-plane.md). This document
+> records the retired Agent OS boundary and is historical context, not an implementation
+> requirement. Depot no longer owns or requires `.workspace/` memory.
 
 ## Context
 

@@ -1,3 +1,8 @@
+> **Superseded (2026-08-03):** This epic describes the earlier Agent OS/provider-workflow
+> direction. Use [`specs/control-plane-v1/README.md`](../control-plane-v1/README.md) for the
+> active harness-agnostic operational cockpit contract. The historical task files remain for
+> decision provenance and are not implementation requirements.
+
 <!-- T3 epic index — shared context + ordered task list. One run builds ONE sub-spec;
      the epic is never built in a single run. Sub-specs link back here, never restate. -->
 # Epic: agent dashboard v1 — daemon + web shell over tmux

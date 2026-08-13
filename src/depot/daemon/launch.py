@@ -1,128 +1,69 @@
-"""Chat launch: render a profile's command template and spawn the tmux session."""
+"""Launch opaque configured commands in persistent, tagged tmux sessions."""
 
 from __future__ import annotations
 
-import shlex
-import shutil
 import uuid
-from dataclasses import replace
 from pathlib import Path
 
-from depot.config import Profile
+from depot.config import LaunchPreset
 from depot.daemon import tmux
-from depot.daemon.store import Chat, Store
-from depot.providers import ProviderRegistry, default_provider_registry
+from depot.daemon.store import Session, Store
 
 
-_ORIENTATION_SEED = (
-    "First use the depot workspace CLI: run depot workspace --root . --json orient and "
-    "use its bounded result to orient to this Depot workspace. Then follow the developer's "
-    "request exactly as written:"
-)
-
-
-def render_command(profile: Profile, prompt: str) -> str:
-    if profile.seed_via != "arg":
-        return profile.launch.strip()
-    quoted = shlex.quote(prompt) if prompt else ""
-    return profile.launch.replace("{prompt}", quoted).strip()
-
-
-def sanitize_seed(prompt: str) -> str:
-    # A send_keys seed is typed verbatim into a live (possibly bypass-permissions) agent pty.
-    # `send-keys -l` stops tmux from reading key names, but raw CR/LF/ESC/Ctrl bytes are still
-    # interpreted by the guest program — a CR submits an extra line, ESC drives its TUI. Collapse
-    # whitespace controls to a space, drop the rest, so the seed types as one line + one Enter.
-    out = []
-    for ch in prompt:
-        if ch in "\n\r\t":
-            out.append(" ")
-        elif ord(ch) < 0x20 or ch == "\x7f":
-            continue
-        else:
-            out.append(ch)
-    return " ".join("".join(out).split())
-
-
-def orientation_seed(prompt: str) -> str:
-    return f"{_ORIENTATION_SEED} {prompt}".rstrip()
-
-
-def launch_chat(
+def launch_session(
     store: Store,
     socket: str,
     *,
     project: str,
-    workspace: str,
-    workspace_path: str,
-    root_path: str,
+    worktree: str,
+    worktree_path: str,
     depot_env: str,
-    profile: Profile,
-    prompt: str,
+    launcher: LaunchPreset,
     now: str,
-    workspace_id: str,
-    provider_registry: ProviderRegistry | None = None,
-) -> tuple[Chat | None, str]:
-    if "\x00" in prompt:
-        return None, "prompt contains a null byte"
-    resolution = (provider_registry or default_provider_registry()).resolve(profile)
-    if not resolution.available or resolution.launch is None:
-        return None, resolution.error or f"profile {profile.name!r} is unavailable"
-    profile = replace(profile, launch=resolution.launch)
-    workspace_initialized = (Path(workspace_path) / ".workspace" / "workspace.md").is_file()
-    effective_prompt = (
-        orientation_seed(prompt)
-        if workspace_initialized and profile.orient_via == "seed"
-        else prompt
-    )
-    command = render_command(profile, effective_prompt)
+) -> tuple[Session | None, str]:
+    """Start the configured command verbatim and persist only operational session metadata."""
+    if "\x00" in launcher.launch:
+        return None, "launcher command contains a null byte"
+    if not Path(worktree_path).is_dir():
+        return None, f"worktree path {worktree_path!r} is not a directory"
+    command = launcher.launch.strip()
     if not command:
-        return None, f"profile {profile.name!r} renders an empty launch command"
-    if not Path(workspace_path).is_dir():
-        return None, f"workspace path {workspace_path!r} is not a directory"
-    workspace_record = store.ensure_legacy_workspace(
-        project=project,
-        name=workspace,
-        repo_path=root_path,
-        worktree_path=workspace_path,
-        registered_at=now,
-    )
-    if workspace_record.id != workspace_id:
-        return None, "resolved workspace identity does not match the operational registry"
-    chat_id = str(uuid.uuid4())
-    session = f"chat-{chat_id.replace('-', '')[:8]}"
-    ok, error = tmux.new_chat_session(
+        return None, f"launcher {launcher.name!r} renders an empty launch command"
+
+    session_id = str(uuid.uuid4())
+    tmux_session = f"session-{session_id.replace('-', '')[:12]}"
+    ok, error = tmux.new_session(
         socket,
-        session,
-        cwd=workspace_path,
+        tmux_session,
+        cwd=worktree_path,
         command=command,
         env_vars={
-            "DEPOT_ROOT_PATH": root_path,
-            "DEPOT_WORKSPACE_NAME": workspace,
-            "DEPOT_CHAT_ID": chat_id,
-            "DEPOT_WORKSPACE_ID": workspace_record.id,
             "DEPOT_ENV": depot_env,
-            "DEPOT_CLI": shutil.which("depot") or "depot",
+            "DEPOT_PROJECT": project,
+            "DEPOT_WORKTREE": worktree,
+            "DEPOT_SESSION_ID": session_id,
         },
     )
     if not ok:
         return None, error or "tmux new-session failed"
-    tmux.set_session_option(socket, session, "@depot_chat_id", chat_id)
-    tmux.set_session_option(socket, session, "@depot_workspace_id", workspace_record.id)
-    tmux.set_session_option(socket, session, "remain-on-exit", "on")
-    chat = Chat(
-        id=chat_id,
+    tmux.set_session_option(socket, tmux_session, tmux.SESSION_TAG, session_id)
+    tmux.set_session_option(socket, tmux_session, tmux.KIND_TAG, launcher.kind)
+    tmux.set_session_option(socket, tmux_session, "remain-on-exit", "on")
+    session = Session(
+        id=session_id,
         project=project,
-        workspace=workspace,
-        profile=profile.name,
-        tmux_session=session,
+        worktree=worktree,
+        tmux_session=tmux_session,
+        launcher=launcher.name,
+        provider=launcher.provider,
+        kind=launcher.kind,
         created_at=now,
         closed_at=None,
-        workspace_id=workspace_record.id,
+        last_seen_at=now,
     )
-    store.add_chat(chat)
-    if profile.seed_via == "send_keys":
-        seed = sanitize_seed(effective_prompt)
-        if seed:
-            store.set_pending_seed(chat_id, seed)
-    return chat, ""
+    try:
+        store.add_session(session)
+    except Exception as error:  # keep a failed DB write from orphaning a live process
+        tmux.kill_session(socket, tmux_session)
+        return None, str(error)
+    return session, ""

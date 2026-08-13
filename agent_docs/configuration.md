@@ -1,65 +1,75 @@
-# Configuration — the machine-local registry
+# Configuration
 
-Depot's one config file is `~/.config/depot/projects.yaml` (override with
-`DEPOT_CONFIG_PATH`, or `--config` on the CLI). It is **machine-local and gitignored** —
-every value in it is about *this* machine: absolute repository paths, worktree roots, and
-script locations. Parsed by `src/depot/config.py` into frozen `Project` / `Profile` values.
+Depot reads the machine-local `~/.config/depot/projects.yaml` (or `DEPOT_CONFIG_PATH`). Copy the
+tracked example and edit its paths. The registry is human-owned; `ProjectRegistryService` is the
+atomic writer used by `depot project add` and the add-project form.
 
-## Why `config/projects.example.yaml` is tracked
+## `launchers:`
 
-The tracked example bootstraps a new machine (`cp config/projects.example.yaml
-~/.config/depot/projects.yaml`, then edit paths) and is the schema's living documentation —
-`tests/test_config.py` parses it with the real loader, so it cannot drift from what the code
-reads. `load_projects()` raises `FileNotFoundError` pointing at it when the registry is
-missing.
+Each launcher has:
 
-## Provider profiles — `profiles:`
+- `launch`: required non-empty opaque process command;
+- `provider`: optional display metadata only;
+- `kind`: `agent` or `terminal`, defaulting to `agent`.
 
-How Depot launches a chat. Each profile:
+Depot does not inspect commands, substitute `{prompt}`, resolve `launch: auto`, probe executables,
+or add provider-specific environment. Session launch requests contain only project, worktree, and
+launcher; the user types into the attached terminal.
 
-- `launch` — shell command template. A seeded prompt is `shlex.quote`d into `{prompt}`
-  (`seed_via: arg`); `{prompt}` must sit **unquoted** in the template — wrapping it in quotes
-  reopens shell injection from a web-supplied string, and `config.py` rejects such templates
-  at load time. `launch: auto` asks the built-in provider adapter (`src/depot/providers.py`)
-  to discover the executable (claude on `PATH`; codex on `PATH`, then the ChatGPT.app
-  bundle); explicit commands are validated but taken as-is.
-- `seed_via` — `arg` (prompt substituted into the command) or `send_keys` (CLI has no prompt
-  argument: the chat launches bare and the sanitized prompt is typed in once the session is
-  ready; such templates must not contain `{prompt}`).
-- `agent` — default `true`: the state classifier runs on the session (badges + push on
-  needs-input/done). `false` for plain shells and non-agent sessions so a shell at its prompt
-  is never classified or notified on.
-- `provider` — defaults to the profile name for agent profiles; selects the adapter.
-- `orient_via` — how workspace orientation reaches the session: `hook` (claude — a
-  SessionStart hook runs `depot workspace orient`), `seed` (prepended to the first prompt),
-  or `none`. Defaults: non-agent → `none`, claude → `hook`, other agents → `seed`.
+### Migrating `profiles:` to `launchers:`
 
-## Projects — `projects:`
+Pre-cutover registries declared `profiles:`; the control plane reads only `launchers:` and never
+reads `profiles:`. A registry with `profiles:` and no `launchers:` still boots — tree, files,
+diffs, and dev apps work — but the launch picker is empty, and the daemon logs a startup warning
+pointing here. To migrate:
 
-One entry per repo Depot manages:
+1. Rename the top-level `profiles:` map to `launchers:`.
+2. Replace `launch: auto` with the real command. Depot never probes provider executables, so
+   every command must be explicit (`claude`, `codex`, `zsh`, …).
+3. Drop retired keys such as `seed_via`; add `kind: terminal` for plain shells (the default is
+   `agent`) and an optional `provider:` display label.
 
-- `repo` — the **canonical checkout** (the clone worktrees are created from). `~` expands.
-- `worktree_root` — where this project's worktrees live (one directory per workspace).
-- `setup_cmd` / `dev_cmd` / `archive_cmd` — optional, user-authored shell strings, run with
-  `cwd` = the worktree and the `DEPOT_*` env contract (`DEPOT_ROOT_PATH`,
-  `DEPOT_WORKSPACE_NAME`, plus `DEPOT_PORT` for dev/archive). They are deliberately executed
-  with `shell=True` — local, self-authored config, not external input. `archive_cmd` is the
-  pre-**trash** save hook (runs right before `git worktree remove --force`); the reversible
-  archive action runs no script. The actual scripts live in this repo under
-  `projects/<name>/`.
-- `single_instance` — default `true`: only one dev server may run for the project at a time
-  (e.g. ports pinned for OAuth redirect allowlists); `false` allows one dev server per
-  worktree concurrently.
+```yaml
+# before
+profiles:
+  claude:
+    launch: auto
+    seed_via: arg
+  shell:
+    launch: zsh
 
-## Who writes the file
+# after
+launchers:
+  claude:
+    launch: claude
+    provider: claude
+  shell:
+    launch: zsh
+    kind: terminal
+```
 
-The human owns the file and hand-edits are normal. Programmatic registration goes through
-`ProjectRegistryService` (`src/depot/project_registry.py`) — used by both `depot project add
---input <json>` and the cockpit's add-project form (`POST /api/projects`). It validates the
-name and repo (local path, or a GitHub repository cloned to a destination first), defaults
-`worktree_root` to `~/workspaces/<name>`, then appends the project under an exclusive lock
-(a sibling `projects.yaml.lock` flock) and writes atomically (temp file + fsync +
-`os.replace`). Note: programmatic writes re-serialize the whole document with
-`yaml.safe_dump`, so hand-written comments do not survive a registration.
+## `projects:`
 
-Profiles have no programmatic writer — they are hand-edited only.
+Each project has:
+
+- `repo`: canonical Git checkout;
+- `worktree_root`: directory containing managed Git worktrees;
+- `setup_cmd`: optional shell command run buffered in a fresh worktree after `git worktree add`
+  (600s budget; a nonzero exit fails the create). Runs with `DEPOT_ROOT_PATH` and
+  `DEPOT_WORKSPACE_NAME` exported;
+- `dev_cmd`: optional opaque command for an explicitly started dev application;
+- `archive_cmd`: optional shell command run in the worktree before trash. It MUST succeed —
+  a nonzero exit or 120s timeout aborts the removal, because a failed save must never precede
+  `git worktree remove --force`. Runs with the setup env plus `DEPOT_PORT` re-derived from the
+  deterministic seed, so scripts can scope external cleanup (tunnels, MCP registrations);
+- `single_instance`: default `true`, limiting one dev app per project.
+
+## Environment
+
+Agent sessions receive only `DEPOT_ENV`, `DEPOT_PROJECT`, `DEPOT_WORKTREE`, and
+`DEPOT_SESSION_ID`. Dev apps additionally receive deterministic `DEPOT_PORT`. The retired
+`DEPOT_ROOT_PATH` and `DEPOT_WORKSPACE_NAME` harness-travel contract is not injected.
+
+Production phone access also stores `DEPOT_TS_HOST` and `DEPOT_TS_OWNER_LOGIN` in the local
+LaunchAgent environment. The latter is consumed only by the dedicated Tailscale gateway; it is
+not exposed in API projections.

@@ -5,18 +5,21 @@
 # It cleans up external resources and removes large regeneratable directories
 # to speed up the archive process.
 #
-# NOTE: melting's dev server auto-detects its own port per run_dev_server.sh, and
-# Depot only re-derives DEPOT_PORT deterministically — it does not capture which
-# port a given run actually picked. The pkill below falls back to matching any
-# cloudflared tunnel if DEPOT_PORT is unset — broader than per-workspace scoping.
-# Revisit if this over-kills a shared tunnel.
+# NOTE: DEPOT_PORT here is the port the last Depot-started dev run actually bound
+# (recorded at start), falling back to the deterministic seed when no run was
+# recorded. The pkill below falls back to matching any cloudflared tunnel if
+# DEPOT_PORT is unset — broader than per-workspace scoping.
 
 # ===================
 # External Resources
 # ===================
 
-# Clean up tunnel log
-rm -f "/tmp/cloudflared_mcp_$DEPOT_WORKSPACE_NAME.log"
+# Clean up tunnel log. run_dev_server.sh names it by the full branch with slashes
+# flattened to underscores (feat/foo -> feat_foo), while DEPOT_WORKSPACE_NAME is only
+# the last segment — derive the branch name the same way, keeping the old name as a
+# fallback for logs written before this convention.
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+rm -f "/tmp/cloudflared_mcp_${BRANCH//\//_}.log" "/tmp/cloudflared_mcp_$DEPOT_WORKSPACE_NAME.log"
 
 # Kill any lingering cloudflared tunnels for this workspace
 pkill -f "cloudflared.*tunnel.*$DEPOT_PORT" 2>/dev/null || true

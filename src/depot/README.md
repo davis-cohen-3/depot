@@ -1,28 +1,22 @@
-# src/depot — orientation
+# Depot source map
 
-Where to start reading, by boundary. Per-module detail:
-[agent_docs/code-map.md](../../agent_docs/code-map.md); system shape:
-[agent_docs/architecture.md](../../agent_docs/architecture.md).
+Depot has one operational boundary: the daemon projects configured repositories and Git worktrees,
+tagged tmux sessions, read-only files/diffs, and persistent dev applications into the web shell.
 
-- **CLI / operator surfaces** — `__init__.py` (console-script entry) → `cli.py` (argparse:
-  `doctor` · `install` · `project add` · `workspace …`), backed by `doctor.py` (diagnostics)
-  and `install.py` (launchd LaunchAgent, [deployment](../../agent_docs/deployment.md)).
-- **Machine-local configuration & project registry** — `config.py` parses
-  `~/.config/depot/projects.yaml` into `Project`/`Profile`; `project_registry.py` is the only
-  programmatic writer. Schema and ownership:
-  [configuration](../../agent_docs/configuration.md).
-- **Git worktree mechanics** — `worktrees.py` (discover / create+setup / archive-hook /
-  force-remove), `ports.py` (stateless `DEPOT_PORT` derivation), `pr_status.py` (`gh` create
-  + status).
-- **Daemon: API, runtime, operational state** — `daemon/` is the long-running FastAPI
-  process: `app.py` (HTTP/WS surface) · `store.py` (SQLite,
-  [data-model](../../agent_docs/data-model.md)) · `tmux.py` + `bridge.py` (session substrate,
-  terminals) · `monitor.py`/`classify.py`/`notify.py` (chat states → push) ·
-  `launch.py`/`reconcile.py` (chat lifecycle) · `middleware.py`/`confine.py` (the security
-  boundary).
-- **Provider resolution** — `providers.py` maps a profile's provider (claude, codex, …) to a
-  real executable, including `launch: auto` discovery.
-- **Portable workspace memory** — `workspace/` implements `.workspace/` (init / orient /
-  validate / checkpoint / history / identity repair) behind `depot workspace` and the
-  daemon's memory endpoints; layout and invariants:
-  [data-model](../../agent_docs/data-model.md).
+- `config.py` — frozen `Project` and opaque `LaunchPreset` values from the machine-local YAML;
+- `project_registry.py` — the atomic writer for project registration;
+- `worktrees.py` — Git discovery, branch validation, creation with buffered setup_cmd, and guarded removal (archive_cmd must succeed before force-remove);
+- `daemon/app.py` — canonical HTTP/WebSocket routes and Origin/Host guard integration;
+- `daemon/store.py` — minimal SQLite session registry using the legacy `chats` table as a safe
+  migration substrate;
+- `daemon/tmux.py` — tagged session creation, reconciliation tags, dev tags, and viewer sessions;
+- `daemon/launch.py` / `daemon/reconcile.py` — opaque launch and restart reconciliation;
+- `daemon/tree.py` — live Git/tmux/SQLite tree projection;
+- `daemon/artifacts.py`, `diff.py`, `confine.py` — read-only confined file and diff views;
+- `daemon/dev_servers.py` / `ports.py` — persistent tagged dev apps and deterministic ports;
+- `daemon/bridge.py` — terminal WebSocket PTY bridge;
+- `web/src/` — responsive tree, worktree control room, terminal, diff, and Markdown panes.
+
+The CLI exposes `doctor`, `install`, and `project add`. It has no workspace-memory or workflow
+commands. `.workspace/` remains optional ordinary Markdown owned by whatever harness or repository
+places it there; Depot only reads explicitly requested renderable files.

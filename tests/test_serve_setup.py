@@ -22,7 +22,7 @@ FAKE_TAILSCALE = """#!/usr/bin/env bash
 echo "$*" >> "$TS_CALLLOG"
 case "$1 $2" in
   "status --json")
-    echo '{"BackendState":"Running","Self":{"DNSName":"mac.tail1234.ts.net."}}' ;;
+    echo '{"BackendState":"Running","Self":{"DNSName":"mac.tail1234.ts.net.","UserID":"owner"},"User":{"owner":{"LoginName":"davis@example.com"}}}' ;;
   "serve status")
     case "${FAKE_FUNNEL:-off}" in
       on) echo '{"AllowFunnel":{"mac.tail1234.ts.net:443":true}}' ;;
@@ -152,7 +152,7 @@ def test_check_port_follows_depot_env(tmp_path: Path) -> None:
     assert "33769" in result.stdout
 
 
-def test_real_run_serves_tailnet_target_and_injects_ts_host(tmp_path: Path) -> None:
+def test_real_run_serves_tailnet_gateway_and_injects_owner_identity(tmp_path: Path) -> None:
     home = tmp_path / "home"
     agents = home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
@@ -164,9 +164,10 @@ def test_real_run_serves_tailnet_target_and_injects_ts_host(tmp_path: Path) -> N
     result, calls = run_script(tmp_path, args=[], funnel="off", home=home)
 
     assert result.returncode == 0, result.stderr
-    assert any("serve --bg http://127.0.0.1:33768" in call for call in calls)
+    assert any("serve --bg http://127.0.0.1:33767" in call for call in calls)
     injected = plistlib.loads(plist.read_bytes())
     assert injected["EnvironmentVariables"]["DEPOT_TS_HOST"] == "mac.tail1234.ts.net"
+    assert injected["EnvironmentVariables"]["DEPOT_TS_OWNER_LOGIN"] == "davis@example.com"
     assert f"bootout gui/{os.getuid()}/com.depot.daemon" in calls
     assert f"bootstrap gui/{os.getuid()} {plist}" in calls
     assert not any("kickstart" in call for call in calls)
@@ -232,6 +233,7 @@ def test_repeat_real_run_does_not_reload_launchd_when_host_is_unchanged(tmp_path
                 "EnvironmentVariables": {
                     "DEPOT_ENV": "prod",
                     "DEPOT_TS_HOST": "mac.tail1234.ts.net",
+                    "DEPOT_TS_OWNER_LOGIN": "davis@example.com",
                 },
             }
         )

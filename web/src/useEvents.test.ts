@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useEvents } from './useEvents.ts';
 
@@ -37,27 +37,27 @@ test('refetches on open, on tree_changed, and reconnects after close', () => {
   const [first] = FakeWebSocket.instances;
   expect(first).toBeTruthy();
 
-  first!.onopen?.();
+  act(() => first!.onopen?.());
   expect(onTreeChanged).toHaveBeenCalledTimes(1);
 
-  first!.onmessage?.({ data: '{"type": "tree_changed"}' });
+  act(() => first!.onmessage?.({ data: '{"type": "tree_changed"}' }));
   expect(onTreeChanged).toHaveBeenCalledTimes(2);
 
-  first!.onmessage?.({ data: '{"type": "something_else"}' });
+  act(() => first!.onmessage?.({ data: '{"type": "something_else"}' }));
   expect(onTreeChanged).toHaveBeenCalledTimes(2);
 
-  first!.onclose?.();
-  vi.advanceTimersByTime(1600);
+  act(() => first!.onclose?.());
+  act(() => vi.advanceTimersByTime(1600));
   expect(FakeWebSocket.instances).toHaveLength(2);
 
-  FakeWebSocket.instances[1]!.onopen?.();
+  act(() => FakeWebSocket.instances[1]!.onopen?.());
   expect(onTreeChanged).toHaveBeenCalledTimes(3);
 
   unmount();
   expect(FakeWebSocket.instances[1]!.closed).toBe(true);
 
-  FakeWebSocket.instances[1]!.onclose?.();
-  vi.advanceTimersByTime(5000);
+  act(() => FakeWebSocket.instances[1]!.onclose?.());
+  act(() => vi.advanceTimersByTime(5000));
   expect(FakeWebSocket.instances).toHaveLength(2);
 });
 
@@ -65,14 +65,54 @@ test('non-tree_changed frames are routed to onEvent', () => {
   const onEvent = vi.fn();
   renderHook(() => useEvents(() => {}, onEvent));
 
-  FakeWebSocket.instances[0]!.onmessage?.({
-    data: '{"type": "setup_output", "project": "p", "workspace": "w", "line": "hi"}',
-  });
+  act(() =>
+    FakeWebSocket.instances[0]!.onmessage?.({
+      data: '{"type": "tree_note", "project": "p", "worktree": "w", "line": "hi"}',
+    }),
+  );
 
   expect(onEvent).toHaveBeenCalledWith({
-    type: 'setup_output',
+    type: 'tree_note',
     project: 'p',
-    workspace: 'w',
+    worktree: 'w',
     line: 'hi',
   });
+});
+
+test('stops reconnecting after a bounded number of failures and reports offline', () => {
+  // stable callback: an inline lambda would re-run the effect on each status re-render
+  const onTreeChanged = vi.fn();
+  const { result } = renderHook(() => useEvents(onTreeChanged));
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    act(() => FakeWebSocket.instances.at(-1)?.onclose?.());
+    act(() => vi.advanceTimersByTime(1500 * (attempt + 1)));
+  }
+
+  expect(FakeWebSocket.instances).toHaveLength(6);
+  expect(result.current.status).toBe('connecting');
+
+  act(() => FakeWebSocket.instances.at(-1)?.onclose?.());
+  act(() => vi.advanceTimersByTime(10000));
+  expect(FakeWebSocket.instances).toHaveLength(6);
+  expect(result.current.status).toBe('offline');
+});
+
+test('reconnect() starts a fresh socket after retries are exhausted', () => {
+  const onTreeChanged = vi.fn();
+  const { result } = renderHook(() => useEvents(onTreeChanged));
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    act(() => FakeWebSocket.instances.at(-1)?.onclose?.());
+    act(() => vi.advanceTimersByTime(1500));
+  }
+  expect(result.current.status).toBe('offline');
+  expect(FakeWebSocket.instances).toHaveLength(6);
+
+  act(() => result.current.reconnect());
+  expect(FakeWebSocket.instances).toHaveLength(7);
+  expect(result.current.status).toBe('connecting');
+
+  act(() => FakeWebSocket.instances.at(-1)!.onopen?.());
+  expect(result.current.status).toBe('online');
 });

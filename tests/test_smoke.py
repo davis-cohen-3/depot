@@ -1,21 +1,10 @@
-"""Every module imports cleanly — catches syntax errors and broken deps."""
+"""Every active module imports cleanly — catches syntax errors and broken dependencies."""
 
-from depot import (
-    cli,
-    config,
-    doctor,
-    install,
-    ports,
-    pr_status,
-    project_registry,
-    providers,
-    worktrees,
-)
+from depot import cli, config, doctor, install, ports, project_registry, worktrees
 from depot.daemon import (
     app,
     artifacts,
     bridge,
-    classify,
     confine,
     dev_servers,
     diff,
@@ -23,21 +12,10 @@ from depot.daemon import (
     events,
     launch,
     middleware,
-    monitor,
-    notify,
     reconcile,
     store,
     tmux,
-)
-from depot.workspace import (
-    codec,
-    errors,
-    identity,
-    models,
-    paths,
-    service,
-    transactions,
-    validate,
+    tree,
 )
 
 
@@ -48,14 +26,11 @@ def test_modules_import() -> None:
         doctor,
         install,
         ports,
-        pr_status,
         project_registry,
-        providers,
         worktrees,
         app,
         artifacts,
         bridge,
-        classify,
         confine,
         dev_servers,
         diff,
@@ -63,18 +38,9 @@ def test_modules_import() -> None:
         events,
         launch,
         middleware,
-        monitor,
-        notify,
         reconcile,
         store,
         tmux,
-        codec,
-        errors,
-        identity,
-        models,
-        paths,
-        service,
-        transactions,
-        validate,
+        tree,
     ):
         assert module.__name__

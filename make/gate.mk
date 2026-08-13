@@ -26,9 +26,13 @@ test:
 daemon-dev:
 	DEPOT_ENV=dev uv run python -m depot.daemon --reload
 
+# `web/dist/` is gitignored, so the pull never brings a bundle: without this rebuild a deploy
+# serves the PREVIOUS frontend against the new API, and every renamed route 404s.
 deploy:
 	git pull --ff-only
 	uv sync
+	cd web && npm install
+	cd web && npm run build
 	launchctl kickstart -k gui/$$(id -u)/com.depot.daemon
 
 web-build:

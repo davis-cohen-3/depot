@@ -13,8 +13,7 @@ Plain pytest + pytest-asyncio. Fixtures are per-file and local to what they test
 shared piece (`tests/conftest.py`) is a session-level guard that fails the run when a test
 leaves a live `depot-test-*` tmux server behind. FastAPI routes are exercised through the app factory
 (`create_app(env, …)`) with `httpx`/Starlette test transports; the CLI through `cli.run`
-with `io.StringIO` streams and an `environ` dict (see `tests/test_workspace_cli.py`,
-`tests/test_cli_dispatch.py`).
+with `io.StringIO` streams and an `environ` dict (see `tests/test_cli_dispatch.py`).
 
 ## tmux isolation
 
@@ -35,6 +34,6 @@ build — all folded into the gate's `web-check` step.
 
 The gate proves validity, not behavior — finishing work still requires running it
 (`verify-before-done`): start `make daemon-dev`, exercise the actual flow in the cockpit
-(launch a chat, create/trash a throwaway workspace, watch `/ws/events`), and check
-`uv run depot doctor`. Specs under `specs/` carry their own walkthrough requirements (e.g.
-create → archive → unarchive → PR → trash on a throwaway branch).
+(launch two sessions, create/trash a throwaway worktree, watch `/ws/events`), and check
+`uv run depot doctor`. The V1 walkthrough is create → inspect diff/file → dev app → guarded
+trash; archive, PR, and notification workflows are deferred.

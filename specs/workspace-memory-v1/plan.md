@@ -2,6 +2,9 @@
 status: ready
 ---
 
+> **Superseded (2026-08-03):** Historical plan only. Its semantic workspace tasks are replaced by
+> [`specs/control-plane-v1/README.md`](../control-plane-v1/README.md).
+
 # Depot workspace memory v1 plan
 
 ## Execution strategy

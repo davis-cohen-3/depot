@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Mapping
 
 
-DEFAULT_NTFY_SERVER = "https://ntfy.sh"
+REMOTE_GATEWAY_PORT = 33767
 
 
 @dataclass(frozen=True)
@@ -18,8 +18,7 @@ class DaemonEnv:
     state_dir: Path
     config_path: Path = Path.home() / ".config" / "depot" / "projects.yaml"
     ts_host: str | None = None
-    ntfy_topic: str | None = None
-    ntfy_server: str = DEFAULT_NTFY_SERVER
+    ts_owner_login: str | None = None
 
     @property
     def allowed_origins(self) -> frozenset[str]:
@@ -56,6 +55,5 @@ def resolve_env(environ: Mapping[str, str]) -> DaemonEnv:
             else Path.home() / ".config" / "depot" / "projects.yaml"
         ),
         ts_host=environ.get("DEPOT_TS_HOST") or None,
-        ntfy_topic=environ.get("DEPOT_NTFY_TOPIC") or None,
-        ntfy_server=environ.get("DEPOT_NTFY_SERVER") or DEFAULT_NTFY_SERVER,
+        ts_owner_login=environ.get("DEPOT_TS_OWNER_LOGIN") or None,
     )

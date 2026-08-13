@@ -4,6 +4,10 @@ tier: T3
 hotspots: [auth, migrations, destructive-lifecycle, process-lifecycle]
 ---
 
+> **Re-scoped (2026-08-03):** This hardening epic was written for the superseded workspace-memory
+> model. Preserve it as historical review evidence; active security and lifecycle work follows
+> [`specs/control-plane-v1/06-hardening-and-cutover.md`](../control-plane-v1/06-hardening-and-cutover.md).
+
 # Epic: Depot operational and workspace lifecycle hardening
 
 ## Intent

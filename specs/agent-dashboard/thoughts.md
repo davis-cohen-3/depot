@@ -191,3 +191,54 @@
   history retained, filtered from the shell); blocks (409) on a live dev server; hardened to abort
   the removal if `archive_cmd` fails. Both land in
   task 07 (spec rewritten + reviewed; siblings 05/11/README + example config realigned).
+
+## Requirements reset — control plane, not harness (2026-07-22 to 2026-08-03)
+
+- DECISION (product boundary, Davis) — **Depot is not an agent harness.** It does not install,
+  translate, synchronize, interpret, or enforce harness instructions, skills, hooks, commands,
+  subagents, or provider configuration. Harnesses remain independently usable by native Codex,
+  Claude Code, and future provider applications.
+- REQUIREMENT — Depot is a simple control plane for one human managing many repositories, Git
+  worktrees, and persistent agent chats. It makes workspaces, files, git state, diffs, dev apps,
+  and agent-session state easy to see and control from desktop and phone.
+- REQUIREMENT — a worktree may have many simultaneous agent sessions, including concurrent
+  writers sharing the same files. Depot exposes that concurrency but does not impose a single-writer
+  workflow or pretend to prevent file-level conflicts.
+- DECISION (provider model, Davis) — the primary object is an **agent session**, not a Codex chat
+  or Claude chat. Provider/profile is persisted metadata and a launch detail; the top-level UI and
+  lifecycle model remain provider-neutral.
+- DECISION (interaction, Davis) — a worktree opens to a small control-room overview rather than
+  directly into a chat. Full phone conversation is required, but v1 may provide it by attaching a
+  touch-usable xterm terminal to the provider's persistent tmux session; Depot does not need a
+  provider-neutral transcript or chat renderer.
+- IDEA (future workflow buttons) — actions such as **Create PR** may prompt an agent attached to
+  the worktree to invoke an already-installed skill against the worktree diff. Depot initiates and
+  observes the session; the provider and harness own the workflow's meaning and execution.
+- CONSTRAINT — operational state needed to launch, attach, observe, and stop processes belongs to
+  Depot. Objectives, plans, checkpoints, handoffs, engineering policy, and agent workflow semantics
+  do not become mandatory Depot concepts merely because they are useful to agents.
+- QUESTION — how much durable Depot-local state is actually required beyond Git, worktree paths,
+  tagged tmux sessions, provider metadata, and minimal UI preferences?
+- DECISION (architecture reset, Davis, 2026-08-03) — choose **Option A: operational cockpit**.
+  Preserve the always-on daemon, tmux-backed sessions, terminal bridge, worktree operations,
+  provider-neutral launch/attach controls, file and diff viewing, and phone web surface. Keep only
+  operational metadata that Git and tmux cannot reconstruct cleanly. The live-projection option
+  lost because ended-session identity and useful organization need some durable metadata; the
+  workspace-OS option lost because it makes Depot a semantic workflow authority and second harness.
+- DECISION (`.workspace/` boundary, Davis, 2026-08-03) — the current Melting v2 contract is the
+  reference shape: untracked, harness-owned ordinary Markdown (`mission.md`, `thoughts.md`,
+  `plan.md`, and append-only `history/*.md`) written directly by humans and agents. Depot may render
+  these files as an optional convenience, but their absence never gates a worktree or chat. Depot
+  must not initialize, checkpoint, repair, enforce exact headings, reject unknown sections, or
+  otherwise own the `.workspace/` schema or lifecycle.
+- DECISION (harness compatibility, Davis, 2026-08-03) — **any harness can work with Depot.** Depot
+  treats harness files, conventions, skills, hooks, agents, and lifecycle as opaque. Its compatibility
+  boundary is only that a configured launcher can start a process in the worktree and attach it to a
+  persistent terminal session. Optional file rendering must degrade gracefully when a harness does
+  not provide a familiar file. Future workflow buttons only send an instruction to an agent session;
+  Depot does not discover, validate, select, or invoke skills. The provider decides how to interpret
+  the instruction using whatever harness and capabilities it has, and surfaces any failure itself.
+- DECISION (workflow buttons, Davis, 2026-08-03) — workflow buttons are **not v1**. Build and
+  dogfood the reliable workspace/session cockpit first. Add a button later only when repeated real
+  usage proves the action valuable; do not prebuild a skill registry, workflow engine, completion
+  protocol, or button-to-skill abstraction now.

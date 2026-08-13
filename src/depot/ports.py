@@ -14,8 +14,7 @@ PORT_SPAN = 1000
 
 def seed_port(project_name: str, worktree_name: str) -> int:
     """Stable port for (project, worktree) — same answer across Depot restarts,
-    so archive scripts can re-derive the port a past run used without Depot
-    persisting any state."""
+    while keeping the value reconstructable without a separate port registry."""
     digest = hashlib.sha256(f"{project_name}:{worktree_name}".encode()).digest()
     return PORT_BASE + int.from_bytes(digest[:4], "big") % PORT_SPAN
 

@@ -1,50 +1,55 @@
-"""Boot reconciliation: manifest vs live tmux sessions, matched by @depot_chat_id."""
+"""Reconcile the operational session registry with tagged tmux live truth."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from depot.daemon import tmux
-from depot.daemon.store import Chat, Store
+from depot.daemon.store import Session, Store
 
 
 def reconcile(store: Store, socket: str) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    live = {
-        chat_id: session
-        for session, chat_id in tmux.session_chat_ids(socket).items()
-        if chat_id is not None
-    }
-    # `known` spans every id ever (incl. tombstoned) so a lingering tagged session is not
-    # re-adopted into a PK conflict; only non-tombstoned chats are reopened/closed here.
-    known = {chat.id for chat in store.all_chats()}
-    for chat in store.manifest_chats():
-        if chat.id in live:
-            if chat.closed_at is not None or live[chat.id] != chat.tmux_session:
-                store.reopen_chat(chat.id, tmux_session=live[chat.id])
-        elif chat.closed_at is None:
-            store.close_chat(chat.id, at=now)
-    for chat_id, session in live.items():
-        if chat_id not in known:
-            # Hand-created or lost-manifest session: adopt with what tmux knows —
-            # which is only the session name and the tag.
-            store.add_chat(
-                Chat(
-                    id=chat_id,
-                    project="",
-                    workspace="",
-                    profile="",
-                    tmux_session=session,
-                    created_at=now,
-                    closed_at=None,
-                    workspace_id=tmux.get_session_option(socket, session, "@depot_workspace_id"),
-                )
+    tags = tmux.session_tags(socket)
+    live: dict[str, tuple[str, str]] = {}
+    for session_name, tag in tags.items():
+        if tag.session_id and tag.kind in {"agent", "terminal"}:
+            live[tag.session_id] = (session_name, tag.kind)
+        elif tag.legacy_id:
+            # Old tmux tags are read once so a daemon upgrade does not lose an attachable process.
+            # The kind option is human-editable live truth; anything unrecognized adopts as
+            # "agent" instead of crashing boot inside lifespan.
+            kind = tag.kind if tag.kind in {"agent", "terminal"} else "agent"
+            live[tag.legacy_id] = (session_name, kind)
+
+    sessions = store.all_sessions()
+    known_ids = {session.id for session in sessions}
+    for session in sessions:
+        attached = live.get(session.id)
+        if attached is None:
+            if session.closed_at is None:
+                store.close_session(session.id, at=now)
+            continue
+        session_name, _kind = attached
+        if session.closed_at is not None or session.tmux_session != session_name:
+            store.reopen_session(session.id, tmux_session=session_name, at=now)
+        else:
+            store.touch_session(session.id, at=now)
+
+    for session_id, (session_name, kind) in live.items():
+        if session_id in known_ids:
+            continue
+        store.add_session(
+            Session(
+                id=session_id,
+                project="",
+                worktree="",
+                tmux_session=session_name,
+                launcher="",
+                provider=None,
+                kind=kind,
+                created_at=now,
+                closed_at=None,
+                last_seen_at=now,
             )
-
-
-def prune_archived_workspaces(store: Store, live_worktree_pairs: set[tuple[str, str]]) -> None:
-    """Boot GC: drop archived rows for workspaces genuinely gone (no worktree, no open chat)."""
-    open_pairs = {(chat.project, chat.workspace) for chat in store.open_chats()}
-    for pair in store.archived_workspaces():
-        if pair not in live_worktree_pairs and pair not in open_pairs:
-            store.unarchive_workspace(*pair)
+        )

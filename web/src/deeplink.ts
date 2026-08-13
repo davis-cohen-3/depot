@@ -1,8 +1,8 @@
-const CHAT_PATH = /^\/chat\/([^/]+)\/?$/;
+const SESSION_PATH = /^\/session\/([^/]+)\/?$/;
 
-// The ntfy deep link (task 06) points at /chat/<chat-id>; the SPA reads it on load and opens
-// that chat's terminal. Returns null for every non-deep-link path.
-export function chatIdFromPath(pathname: string): string | null {
-  const id = CHAT_PATH.exec(pathname)?.[1];
+// Route parsing is intentionally separate from session liveness. The SPA can use this value to
+// focus a tagged tmux session, while the daemon remains the authority on whether it is attachable.
+export function sessionIdFromPath(pathname: string): string | null {
+  const id = SESSION_PATH.exec(pathname)?.[1];
   return id ? decodeURIComponent(id) : null;
 }

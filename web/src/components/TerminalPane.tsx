@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 
 const wsProto = () => (location.protocol === 'https:' ? 'wss:' : 'ws:');
+const MAX_RECONNECT_ATTEMPTS = 5;
 
 interface TerminalPaneProps {
   session: string;
@@ -35,6 +36,7 @@ export function TerminalPane({ session, title, onClose }: TerminalPaneProps) {
     let ws: WebSocket | null = null;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let reconnectAttempts = 0;
 
     const sendResize = () => {
       if (ws?.readyState === WebSocket.OPEN) {
@@ -46,15 +48,20 @@ export function TerminalPane({ session, title, onClose }: TerminalPaneProps) {
       ws = new WebSocket(`${wsProto()}//${location.host}/ws/term/${encodeURIComponent(session)}`);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
+        reconnectAttempts = 0;
         setStatus('live');
         sendResize();
       };
       ws.onmessage = (event) => term.write(new Uint8Array(event.data as ArrayBuffer));
       ws.onclose = () => {
-        if (!disposed) {
-          setStatus('reconnecting');
-          retry = setTimeout(connect, 1500);
+        if (disposed) return;
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+          setStatus('offline');
+          return;
         }
+        reconnectAttempts += 1;
+        setStatus('reconnecting');
+        retry = setTimeout(connect, 1500);
       };
     };
 
@@ -82,6 +89,7 @@ export function TerminalPane({ session, title, onClose }: TerminalPaneProps) {
     <section className="pane">
       <header className="pane-header">
         <span className={`pane-status ${status}`} />
+        <span className="pane-status-label">{status}</span>
         <span className="pane-title">{title}</span>
         <button className="pane-close" onClick={() => onClose(session)} title="close pane">
           ×

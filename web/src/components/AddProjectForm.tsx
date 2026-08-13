@@ -14,6 +14,7 @@ export function AddProjectForm({ onSubmit, onCancel }: AddProjectFormProps) {
   const [destination, setDestination] = useState('');
   const [worktreeRoot, setWorktreeRoot] = useState('');
   const [setupCommand, setSetupCommand] = useState('');
+  const [devCommand, setDevCommand] = useState('');
 
   const submit = () => {
     const input: AddProjectInput = {
@@ -30,6 +31,7 @@ export function AddProjectForm({ onSubmit, onCancel }: AddProjectFormProps) {
     };
     if (worktreeRoot.trim()) input.worktree_root = worktreeRoot.trim();
     if (setupCommand.trim()) input.setup_cmd = setupCommand.trim();
+    if (devCommand.trim()) input.dev_cmd = devCommand.trim();
     onSubmit(input);
   };
 
@@ -106,6 +108,14 @@ export function AddProjectForm({ onSubmit, onCancel }: AddProjectFormProps) {
             value={setupCommand}
             placeholder="optional · make setup"
             onChange={(event) => setSetupCommand(event.target.value)}
+          />
+        </label>
+        <label>
+          dev command
+          <input
+            value={devCommand}
+            placeholder="optional · npm run dev"
+            onChange={(event) => setDevCommand(event.target.value)}
           />
         </label>
       </div>

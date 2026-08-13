@@ -1,33 +1,33 @@
 import { test, expect } from 'vitest';
-import { chatIdFromPath } from './deeplink.ts';
+import { sessionIdFromPath } from './deeplink.ts';
 
-test('root path has no chat target', () => {
-  expect(chatIdFromPath('/')).toBeNull();
+test('root path has no session target', () => {
+  expect(sessionIdFromPath('/')).toBeNull();
 });
 
-test('a /chat/<id> path yields the chat id', () => {
-  expect(chatIdFromPath('/chat/8f3a1c2d-0001-4abc-9def-000000000001')).toBe(
+test('a /session/<id> path yields the session id', () => {
+  expect(sessionIdFromPath('/session/8f3a1c2d-0001-4abc-9def-000000000001')).toBe(
     '8f3a1c2d-0001-4abc-9def-000000000001',
   );
 });
 
 test('a trailing slash is tolerated', () => {
-  expect(chatIdFromPath('/chat/abc/')).toBe('abc');
+  expect(sessionIdFromPath('/session/abc/')).toBe('abc');
 });
 
-test('a /chat path with no id yields null', () => {
-  expect(chatIdFromPath('/chat/')).toBeNull();
-  expect(chatIdFromPath('/chat')).toBeNull();
+test('a /session path with no id yields null', () => {
+  expect(sessionIdFromPath('/session/')).toBeNull();
+  expect(sessionIdFromPath('/session')).toBeNull();
 });
 
 test('an unrelated path yields null', () => {
-  expect(chatIdFromPath('/other')).toBeNull();
+  expect(sessionIdFromPath('/other')).toBeNull();
 });
 
 test('extra nested segments yield null', () => {
-  expect(chatIdFromPath('/chat/abc/extra')).toBeNull();
+  expect(sessionIdFromPath('/session/abc/extra')).toBeNull();
 });
 
 test('a url-encoded id is decoded', () => {
-  expect(chatIdFromPath('/chat/a%20b')).toBe('a b');
+  expect(sessionIdFromPath('/session/a%20b')).toBe('a b');
 });

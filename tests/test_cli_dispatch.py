@@ -23,7 +23,7 @@ def test_bare_invocation_prints_full_help() -> None:
     assert code == 0
     help_text = stdout.getvalue()
     assert "usage: depot" in help_text
-    for surface in ("doctor", "install", "project", "workspace"):
+    for surface in ("doctor", "install", "project"):
         assert surface in help_text
     assert stderr.getvalue() == ""
 
@@ -49,7 +49,6 @@ def test_main_routes_every_surface_through_the_cli(monkeypatch) -> None:
         ["project", "add", "--input", "-"],
         ["doctor"],
         ["install", "--project-root", "."],
-        ["workspace", "orient"],
         [],
     ]
     for argv in surfaces:

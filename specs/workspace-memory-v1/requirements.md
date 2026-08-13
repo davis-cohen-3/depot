@@ -1,3 +1,8 @@
+> **Superseded (2026-08-03):** These workspace-memory requirements belong to the rejected Agent OS
+> boundary. They are retained as historical design provenance. The active replacement is
+> [`specs/control-plane-v1/README.md`](../control-plane-v1/README.md), which treats `.workspace/`
+> as optional harness-owned Markdown and gives Depot no semantic memory write path.
+
 # Depot workspace memory v1 requirements
 
 ## Problem
