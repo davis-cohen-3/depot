@@ -36,12 +36,13 @@ contract-sync:
 daemon-dev:
 	DEPOT_ENV=dev uv run python -m depot.daemon --reload
 
-# `web/dist/` is gitignored, so the pull never brings a bundle: without this rebuild a deploy
-# serves the PREVIOUS frontend against the new API, and every renamed route 404s.
+# `web/dist/` is gitignored, so the pull brings no bundle — without the rebuild this serves the
+# previous frontend against the new API. `ci` not `install`: install rewrites the lockfile, and a
+# dirty tree makes the next deploy's `--ff-only` refuse.
 deploy:
 	git pull --ff-only
 	uv sync
-	cd web && npm install
+	cd web && npm ci
 	cd web && npm run build
 	launchctl kickstart -k gui/$$(id -u)/com.depot.daemon
 
