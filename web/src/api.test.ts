@@ -27,6 +27,7 @@ test('project registration carries only operational project fields', async () =>
     source: { kind: 'local', path: '/Users/davis/code/payments' },
     worktree_root: '/Users/davis/workspaces/payments',
     dev_cmd: 'npm run dev',
+    single_instance: true,
   });
 
   expect(fetch).toHaveBeenCalledWith('/api/projects', {
@@ -37,6 +38,7 @@ test('project registration carries only operational project fields', async () =>
       source: { kind: 'local', path: '/Users/davis/code/payments' },
       worktree_root: '/Users/davis/workspaces/payments',
       dev_cmd: 'npm run dev',
+      single_instance: true,
     }),
   });
 });

@@ -9,8 +9,8 @@ import {
   stopDevApp,
   trashWorktree,
   type AddProjectInput,
-  type ConflictDetail,
   type DevConflict,
+  type TrashConflict,
   type Tree as TreeData,
 } from './api.ts';
 import { sessionIdFromPath } from './deeplink.ts';
@@ -291,7 +291,7 @@ export function App() {
         refresh();
       };
       const conflictMessage = (cause: unknown) => {
-        const detail = (cause as { detail?: ConflictDetail }).detail;
+        const detail = (cause as { detail?: TrashConflict }).detail;
         return detail?.code === 'dev_app_running'
           ? `Cannot trash "${worktree}": its dev app is still running — stop it first.`
           : String(cause);
@@ -299,7 +299,7 @@ export function App() {
       trashWorktree(project, worktree)
         .then(onTrashed)
         .catch((cause: unknown) => {
-          const detail = (cause as { detail?: ConflictDetail }).detail;
+          const detail = (cause as { detail?: TrashConflict }).detail;
           if (detail?.code === 'dirty_worktree') {
             if (
               window.confirm(

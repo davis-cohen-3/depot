@@ -7,12 +7,22 @@ re-attaches through the same bridge as sessions. One dev session per (project, w
 
 from __future__ import annotations
 
-from typing import Collection
+from dataclasses import dataclass
+from typing import Collection, Literal
 
 from depot.config import Project
 from depot.daemon import tmux
 
 DEPOT_PORT = "DEPOT_PORT"
+
+
+@dataclass(frozen=True)
+class DevServerStatus:
+    """tmux-side dev server truth. `/api/tree` remaps `state` to the wire vocabulary."""
+
+    session: str
+    state: Literal["running", "crashed"]
+    port: int | None
 
 
 def project_dev_worktrees(socket: str, project: str) -> list[str]:
@@ -73,7 +83,7 @@ def start_dev_server(
 
 def dev_server_status(
     socket: str, project: str, worktree: str, session_names: Collection[str]
-) -> dict[str, object] | None:
+) -> DevServerStatus | None:
     """A worktree's dev server for the tree, or None when there is none to attach to."""
     session = tmux.dev_session_name(project, worktree)
     if session not in session_names:
@@ -82,8 +92,8 @@ def dev_server_status(
         return None  # untagged collision: the bridge would refuse it, so don't advertise it
     state = tmux.pane_state(socket, session)
     value = tmux.session_env_var(socket, session, DEPOT_PORT)
-    return {
-        "session": session,
-        "state": "crashed" if (state and state.dead) else "running",
-        "port": int(value) if value and value.isdigit() else None,
-    }
+    return DevServerStatus(
+        session=session,
+        state="crashed" if (state and state.dead) else "running",
+        port=int(value) if value and value.isdigit() else None,
+    )

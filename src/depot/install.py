@@ -3,6 +3,7 @@ import plistlib
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,8 +19,8 @@ def _bootstrap_launch_agent(
     *,
     domain: str,
     plist_path: Path,
-    runner,
-    sleeper,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    sleeper: Callable[[float], None],
     attempts: int = 5,
 ) -> None:
     command = ["launchctl", "bootstrap", domain, str(plist_path)]
@@ -91,8 +92,8 @@ def install_launch_agent(
     path_value: str,
     uid: int,
     config_path: Path | None = None,
-    runner=subprocess.run,
-    sleeper=time.sleep,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    sleeper: Callable[[float], None] = time.sleep,
 ) -> InstallResult:
     if not project_root.is_dir():
         raise ValueError(f"Depot project root is not a directory: {project_root}")

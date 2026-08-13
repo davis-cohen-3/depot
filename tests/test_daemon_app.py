@@ -14,11 +14,17 @@ import pytest
 import yaml
 from fastapi import WebSocket
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter
 from starlette.websockets import WebSocketDisconnect
 
 from depot import worktrees
 from depot.daemon import tmux
-from depot.daemon.app import create_app
+from depot.daemon.app import (
+    DevAppConflictBody,
+    ProjectConflictBody,
+    TrashConflictBody,
+    create_app,
+)
 from depot.daemon.env import DaemonEnv
 from depot.daemon.store import Session, Store
 
@@ -602,3 +608,148 @@ def test_trash_hands_archive_the_port_the_dev_server_actually_bound(
 
     assert captured.read_text().strip() == "43999"
     assert Store(env.state_dir / "depot.db").last_dev_port("depot", "main") is None
+
+
+TRASH_PATH = "/api/worktrees/{project}/{worktree}/trash"
+DEV_START_PATH = "/api/dev-apps/{project}/{worktree}/start"
+
+
+def assert_declared(client: TestClient, response, path_template: str, model: type) -> None:
+    """The body validates against the model the route declares for that status — and the route
+    really declares it, so the schema the frontend generates from cannot drift off the raise
+    site."""
+    TypeAdapter(model).validate_python(response.json())
+    declared = client.app.openapi()["paths"][path_template]["post"]["responses"][
+        str(response.status_code)
+    ]["content"]["application/json"]["schema"]["$ref"]
+    assert declared == f"#/components/schemas/{model.__name__}"
+
+
+def local_project_body(name: str, repo: Path, worktree_root: Path) -> dict:
+    return {
+        "name": name,
+        "source": {"kind": "local", "path": str(repo)},
+        "worktree_root": str(worktree_root),
+    }
+
+
+@pytest.mark.parametrize("body", [{}, {"confirmed": False}])
+def test_trash_without_confirmation_conflicts_with_the_declared_shape(fixture, body) -> None:
+    env, registry, root = fixture
+    client = make_client(env, registry)
+
+    response = client.post("/api/worktrees/depot/main/trash", json=body, headers=HEADERS)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {"code": "confirmation_required", "project": "depot", "worktree": "main"}
+    }
+    assert (root / "main").exists()
+    assert_declared(client, response, TRASH_PATH, TrashConflictBody)
+
+
+def test_trash_of_a_dirty_worktree_conflicts_with_the_declared_shape(fixture) -> None:
+    env, registry, root = fixture
+    (root / "main" / "scratch.txt").write_text("uncommitted\n")
+    client = make_client(env, registry)
+
+    response = client.post(
+        "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {"code": "dirty_worktree", "dirty": True, "message": "worktree is dirty"}
+    }
+    assert (root / "main").exists()
+    assert_declared(client, response, TRASH_PATH, TrashConflictBody)
+
+
+def test_trash_with_a_live_dev_app_conflicts_even_when_allow_dirty_is_set(fixture) -> None:
+    env, registry, root = fixture
+    client = make_client(env, registry)
+    assert client.post("/api/dev-apps/depot/main/start", headers=HEADERS).status_code == 201
+
+    # allow_dirty gates the dirty guard only; it must never open the dev-app guard.
+    for body in ({"confirmed": True}, {"confirmed": True, "allow_dirty": True}):
+        response = client.post("/api/worktrees/depot/main/trash", json=body, headers=HEADERS)
+
+        assert response.status_code == 409
+        assert response.json() == {
+            "detail": {"code": "dev_app_running", "session": "dev-depot--main"}
+        }
+        assert (root / "main").exists()
+        assert_declared(client, response, TRASH_PATH, TrashConflictBody)
+
+
+def test_a_dirty_worktree_with_a_live_dev_app_reports_the_dirty_conflict_first(fixture) -> None:
+    env, registry, root = fixture
+    (root / "main" / "scratch.txt").write_text("uncommitted\n")
+    client = make_client(env, registry)
+    assert client.post("/api/dev-apps/depot/main/start", headers=HEADERS).status_code == 201
+
+    response = client.post(
+        "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+    )
+
+    assert response.json()["detail"]["code"] == "dirty_worktree"
+    assert (root / "main").exists()
+
+
+def test_dev_app_start_conflicts_carry_the_declared_shapes(fixture) -> None:
+    env, registry, root = fixture
+    repo = root.parent / "repo"
+    git("-C", str(repo), "worktree", "add", str(root / "other"), "-b", "worktree-other", "HEAD")
+    client = make_client(env, registry)
+    assert client.post("/api/dev-apps/depot/main/start", headers=HEADERS).status_code == 201
+
+    again = client.post("/api/dev-apps/depot/main/start", headers=HEADERS)
+    assert again.status_code == 409
+    assert again.json() == {"detail": {"reason": "already_running", "worktree": "main"}}
+    assert_declared(client, again, DEV_START_PATH, DevAppConflictBody)
+
+    other = client.post("/api/dev-apps/depot/other/start", headers=HEADERS)
+    assert other.status_code == 409
+    assert other.json() == {"detail": {"reason": "single_instance", "running_worktree": "main"}}
+    assert_declared(client, other, DEV_START_PATH, DevAppConflictBody)
+
+
+def test_project_add_conflicts_carry_the_declared_shape(fixture, tmp_path: Path) -> None:
+    env, registry, root = fixture
+    repo = root.parent / "repo"
+    client = make_client(env, registry)
+
+    taken = client.post(
+        "/api/projects",
+        json=local_project_body("depot", repo, tmp_path / "wt-depot"),
+        headers=HEADERS,
+    )
+    assert taken.status_code == 409
+    assert taken.json() == {"detail": {"code": "project_exists", "message": "project_exists"}}
+    assert_declared(client, taken, "/api/projects", ProjectConflictBody)
+
+    # The same shape carries the 400 statuses; `message` is free-form, not a copy of `code`.
+    named = client.post(
+        "/api/projects",
+        json=local_project_body("bad name", repo, tmp_path / "wt-bad"),
+        headers=HEADERS,
+    )
+    assert named.status_code == 400
+    assert named.json() == {
+        "detail": {"code": "invalid_project_name", "message": "invalid_project_name"}
+    }
+    assert_declared(client, named, "/api/projects", ProjectConflictBody)
+
+    nested = client.post(
+        "/api/projects",
+        json=local_project_body("nested", repo, repo / "inside"),
+        headers=HEADERS,
+    )
+    assert nested.status_code == 400
+    assert nested.json() == {
+        "detail": {
+            "code": "worktree_root_invalid",
+            "message": "the worktree root and canonical repository must not overlap",
+        }
+    }
+    assert_declared(client, nested, "/api/projects", ProjectConflictBody)

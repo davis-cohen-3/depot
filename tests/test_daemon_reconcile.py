@@ -72,15 +72,17 @@ def test_unknown_tagged_session_is_adopted_as_unassigned(tmp_path: Path, monkeyp
     assert adopted.kind == "terminal"
 
 
-def test_garbage_legacy_kind_adopts_as_agent_instead_of_crashing_boot(
+def test_unrecognized_legacy_kind_adopts_as_agent_instead_of_crashing_boot(
     tmp_path: Path, monkeypatch
 ) -> None:
+    # `session_tags` already drops a kind outside the vocabulary to None (see test_daemon_tmux);
+    # a legacy row still has to adopt rather than blow up inside lifespan.
     store = Store(tmp_path / "depot.db")
     monkeypatch.setattr(
         tmux,
         "session_tags",
         lambda _socket: {
-            "chat-poisoned": tmux.SessionTags(None, "banana", "legacy-poisoned"),
+            "chat-poisoned": tmux.SessionTags(None, None, "legacy-poisoned"),
             "session-ok": tmux.SessionTags("ok-id", "terminal", None),
         },
     )

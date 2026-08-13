@@ -12,7 +12,9 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, cast
+
+from depot.config import SessionKind
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (
@@ -45,7 +47,7 @@ class Session:
     tmux_session: str
     launcher: str
     provider: str | None
-    kind: str
+    kind: SessionKind
     created_at: str
     closed_at: str | None
     last_seen_at: str | None
@@ -93,7 +95,9 @@ class Store:
             tmux_session=str(row[3]),
             launcher=str(row[4]),
             provider=str(row[5]) if row[5] is not None else None,
-            kind=str(row[6]),
+            # Every read filters `kind IN ('agent','terminal')` and add_session rejects anything
+            # else, so the column cannot reach this constructor holding another value.
+            kind=cast(SessionKind, str(row[6])),
             created_at=str(row[7]),
             closed_at=str(row[8]) if row[8] is not None else None,
             last_seen_at=str(row[9]) if row[9] is not None else None,

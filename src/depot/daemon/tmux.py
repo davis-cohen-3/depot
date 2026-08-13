@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 
+from depot.config import SessionKind, coerce_kind
+
 DEV_TAG = "@depot_dev"
 SESSION_TAG = "@depot_session_id"
 KIND_TAG = "@depot_kind"
@@ -36,7 +38,7 @@ class PaneState:
 @dataclass(frozen=True)
 class SessionTags:
     session_id: str | None
-    kind: str | None
+    kind: SessionKind | None
     legacy_id: str | None
 
 
@@ -157,7 +159,7 @@ def session_tags(socket: str) -> dict[str, SessionTags]:
         name = values[0]
         out[name] = SessionTags(
             session_id=values[1] or None,
-            kind=values[2] or None,
+            kind=coerce_kind(values[2]),
             legacy_id=values[3] or None,
         )
     return out

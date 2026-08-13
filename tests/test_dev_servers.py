@@ -156,7 +156,7 @@ def test_dev_server_status_reports_running_with_port(socket: str, tmp_path: Path
 
     status = dev_servers.dev_server_status(socket, "melting-v1", "main", {session})
 
-    assert status == {"session": session, "state": "running", "port": 43126}
+    assert status == dev_servers.DevServerStatus(session=session, state="running", port=43126)
 
 
 def test_dev_server_status_reports_crashed_after_exit(socket: str, tmp_path: Path) -> None:
@@ -172,5 +172,5 @@ def test_dev_server_status_reports_crashed_after_exit(socket: str, tmp_path: Pat
     status = dev_servers.dev_server_status(socket, "melting-v1", "main", {session})
 
     assert status is not None
-    assert status["state"] == "crashed"
-    assert status["port"] == 43127
+    assert status.state == "crashed"
+    assert status.port == 43127
