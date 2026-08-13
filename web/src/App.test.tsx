@@ -284,7 +284,9 @@ test('the sidebar refresh control refetches the tree on demand', async () => {
   expect(mocks.fetchTree.mock.calls.length).toBeGreaterThan(fetches);
 });
 
-test('project registration offers a dev command but no setup command', async () => {
+// `setup_cmd` is what carries the harness into a new worktree and is the only hook that runs
+// before a checkout is usable, so a project registered here without one is silently half-built.
+test('project registration sends both the setup command and the dev command', async () => {
   render(<App />);
   await screen.findByText('session-main');
 
@@ -293,13 +295,33 @@ test('project registration offers a dev command but no setup command', async () 
   fireEvent.change(screen.getByLabelText('local repository'), {
     target: { value: '/repo/payments' },
   });
+  fireEvent.change(screen.getByLabelText('setup command'), { target: { value: 'make setup' } });
   fireEvent.change(screen.getByLabelText('dev command'), { target: { value: 'npm run dev' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add local project' }));
 
   expect(mocks.addProject).toHaveBeenCalledWith({
     name: 'payments',
     source: { kind: 'local', path: '/repo/payments' },
+    setup_cmd: 'make setup',
     dev_cmd: 'npm run dev',
+    single_instance: true,
+  });
+});
+
+test('project registration omits the setup command when it is left blank', async () => {
+  render(<App />);
+  await screen.findByText('session-main');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
+  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'payments' } });
+  fireEvent.change(screen.getByLabelText('local repository'), {
+    target: { value: '/repo/payments' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add local project' }));
+
+  expect(mocks.addProject).toHaveBeenCalledWith({
+    name: 'payments',
+    source: { kind: 'local', path: '/repo/payments' },
     single_instance: true,
   });
 });

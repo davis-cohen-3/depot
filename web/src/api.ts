@@ -106,6 +106,7 @@ export interface AddProjectInput {
   name: string;
   source: ProjectSource;
   worktree_root?: string;
+  setup_cmd?: string;
   dev_cmd?: string;
   single_instance?: boolean;
 }
@@ -114,6 +115,7 @@ export interface RegisteredProject {
   name: string;
   repo: string;
   worktree_root: string;
+  setup_cmd: string | null;
   dev_cmd: string | null;
   single_instance: boolean;
 }
