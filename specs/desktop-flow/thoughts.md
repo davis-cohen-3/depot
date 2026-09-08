@@ -194,6 +194,37 @@ resolved conclusion of these entries and is not restated here. Not read by the b
     stage from the same deck, and an exempt deck would bring the bar/stage mismatch back there.
     Revisit if the create edge proves annoying in use.
 
+## Planning thread for 02 (2026-09-08, after 01 shipped)
+
+37. DECISION (Davis) — **stale groups start collapsed.** Per project, stale rows sink under a
+    `N stale` divider that starts closed; the count is always on screen, so nothing disappears
+    silently (25 holds). The toggle is component state, not persisted: a reload returns the rail
+    to its steady state, which is the point. Rejected: expanded by default (the long rail 2
+    measured, every load).
+38. DECISION (Davis) — **bulk trash is a select mode with checkboxes**, plus a per-project
+    "select all stale" shortcut and a footer `Trash N…`. Rejected: a single "Trash all stale…"
+    on the divider — simpler, but keeping one stale worktree out of the batch would mean touching
+    it or trashing the rest by hand.
+39. DECISION (Davis) — **the age label is on every row**, compact (`now`, `3h`, `5d`, `3w`,
+    `2mo`), at the row's right end beside the dirty dot and ↑N; stale rows are additionally
+    muted. Rejected: age only past the cut (quieter, but the rows actually in use are the ones
+    whose freshness matters).
+40. RESEARCH — the staleness signal, measured over all 27 registry worktrees on 2026-09-08. The
+    newest tracked-file mtime, the worktree directory mtime and the git `HEAD` file mtime agree
+    within a day on every row; the git index mtime does too today but is the daemon's own
+    `git status` away from lying. Last-commit time alone misreads a worktree edited without a
+    commit. So `touched_at` = newer of HEAD's commit time and the mtime of the paths
+    `git status --porcelain` lists: within a day of the measured truth at one extra subprocess
+    per worktree, and it reproduces the gap 33 sits in (26.0d → 37.3d). Consequence: the browser
+    cannot stat files, so this is a daemon field and 02 needs `contract-sync` after all — 25's
+    "removes the contract-sync" was about the merged signal, not this one. Also found: abu-dhabi
+    has a *live* codex session in a worktree untouched for 78 days, so "stale" is gated on no
+    live session, not on age alone.
+41. DECISION (build, not grilled) — **bulk trash also skips worktrees with a live session**,
+    client-side, and names them. The daemon kills a trashed worktree's sessions by design and
+    single trash keeps doing so after its confirm; bulk "only ever removes what has nothing to
+    lose" (28), and a running agent is something to lose. Veto by editing §3 of the sub-spec.
+
 ## Goal (agreed)
 Sitting down at the desktop shows the handful of worktrees actually being worked on, and gets
 into one in a keystroke or two — instead of a scrolling wall of mostly-dead, half-truncated rows.
