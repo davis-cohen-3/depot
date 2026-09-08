@@ -66,7 +66,7 @@ def parse_status_branch(text: str) -> tuple[str, bool, int, int] | None:
     return branch, dirty, ahead, behind
 
 
-def _status(path: Path, project: str = "") -> Worktree | None:
+def _status(path: Path, project: str) -> Worktree | None:
     parsed = parse_status_branch(_run(["git", "status", "--porcelain=v1", "--branch"], path))
     if parsed is None:
         return None
@@ -84,7 +84,14 @@ def _status(path: Path, project: str = "") -> Worktree | None:
 
 def status_of(project: Project, path: Path) -> Worktree | None:
     """One worktree's status, admitting exactly what `discover` would: a real directory
-    (not a symlink) under the project's root that is a git checkout."""
+    (not a symlink) under the project's root that is a git checkout.
+
+    `Path.parent` is lexical, so `worktree_root / ".."` still parents to `worktree_root` and
+    would escape the root whenever it resolves to another checkout. The name check below is
+    what actually closes that, and it lives here rather than only in the calling route.
+    """
+    if path.name in ("", ".", ".."):
+        return None
     if path.parent != project.worktree_root or not path.is_dir() or path.is_symlink():
         return None
     return _status(path, project.name)
