@@ -823,3 +823,21 @@ def test_launch_of_an_instantly_exiting_command_reports_exited_and_stays_attacha
 
         with client.websocket_connect(f"/ws/term/{session['tmux_session']}", headers=HEADERS) as ws:
             assert ws.receive()
+
+
+@pytest.mark.parametrize("name", ["..", ".", "%2e%2e", "sub%2Fdir"])
+def test_routes_refuse_a_worktree_name_that_is_not_a_direct_child(fixture, name) -> None:
+    env, registry, root = fixture
+    # worktree_or_404 no longer discovers the whole root, so its own guard is the defense.
+    outside = root.parent / "repo"
+    client = make_client(env, registry)
+
+    diff = client.get(f"/api/worktrees/depot/{name}/diff")
+    trash = client.post(
+        f"/api/worktrees/depot/{name}/trash", json={"confirmed": True}, headers=HEADERS
+    )
+
+    assert diff.status_code in (404, 405)
+    assert trash.status_code in (404, 405)
+    assert outside.is_dir()
+    assert (root / "main").is_dir()

@@ -7,8 +7,10 @@ import subprocess
 from pathlib import Path
 
 from depot.cli import run
+from depot.install import render_launch_agent
 from depot.doctor import (
     DaemonDiagnostic,
+    gateway_identity,
     ToolDiagnostic,
     inspect_daemon,
     inspect_installation,
@@ -416,3 +418,37 @@ def test_an_unconfigured_gateway_warns_instead_of_faulting(tmp_path: Path) -> No
     assert report.gateway is None
     assert report.faults == ()
     assert any("remote gateway not configured" in warning for warning in report.warnings)
+
+
+def test_gateway_identity_prefers_the_environment_then_falls_back_per_field(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    plist_path = home / "Library" / "LaunchAgents" / "com.depot.daemon.plist"
+    plist_path.parent.mkdir(parents=True)
+    plist_path.write_bytes(
+        render_launch_agent(
+            project_root=tmp_path,
+            uv_path=tmp_path / "uv",
+            home=home,
+            path_value="/usr/bin:/bin",
+            ts_host="plist.tail1234.ts.net",
+            ts_owner_login="plist@example.com",
+        )
+    )
+
+    assert gateway_identity({}, home) == ("plist.tail1234.ts.net", "plist@example.com")
+    assert gateway_identity({"DEPOT_TS_HOST": "env.ts.net"}, home) == (
+        "env.ts.net",
+        "plist@example.com",
+    )
+    assert gateway_identity({"DEPOT_TS_OWNER_LOGIN": "env@example.com"}, home) == (
+        "plist.tail1234.ts.net",
+        "env@example.com",
+    )
+    # An empty env var is "unset", not an override that blanks the discovered value.
+    assert gateway_identity({"DEPOT_TS_HOST": ""}, home) == (
+        "plist.tail1234.ts.net",
+        "plist@example.com",
+    )
+    assert gateway_identity({}, tmp_path / "no-home") == (None, None)
