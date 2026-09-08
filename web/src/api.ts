@@ -94,12 +94,15 @@ export async function closeSession(sessionId: string): Promise<void> {
   await post(`/api/sessions/${encodeURIComponent(sessionId)}/close`);
 }
 
+// `base` is omitted rather than defaulted client-side: the daemon owns the default (origin/main),
+// so an empty field in the form must not pin the branch point here.
 export async function createWorktree(
   project: string,
   branch: string,
-  base = 'origin/main',
+  base?: string,
 ): Promise<CreatedWorktree> {
-  return (await post('/api/worktrees', { project, branch, base }).then((response) =>
+  const body = base?.trim() ? { project, branch, base: base.trim() } : { project, branch };
+  return (await post('/api/worktrees', body).then((response) =>
     response.json(),
   )) as CreatedWorktree;
 }

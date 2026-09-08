@@ -150,8 +150,24 @@ def session_env_var(socket: str, session: str, name: str) -> str | None:
 def new_viewer_session(socket: str, name: str, target: str) -> None:
     # Grouped to the target so it mirrors content. destroy-unattached must NOT be
     # set here: tmux reaps an unattached session the moment the option lands, so
-    # the caller sets it only after its pty client has attached.
-    _run(socket, "new-session", "-d", "-s", name, "-t", f"={target}")
+    # the caller sets it only after its pty client has attached. status off rides
+    # the same invocation: the pane is rendered in a browser, where a tmux status
+    # bar is a stolen row that belongs to the agent's output.
+    _run(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        name,
+        "-t",
+        f"={target}",
+        ";",
+        "set-option",
+        "-t",
+        name,
+        "status",
+        "off",
+    )
 
 
 def new_session(

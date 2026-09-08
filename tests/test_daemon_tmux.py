@@ -21,6 +21,15 @@ def new(socket: str, name: str, *args: str) -> None:
     subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", name, *args], check=True)
 
 
+def show_option(socket: str, session: str, option: str) -> str:
+    return subprocess.run(
+        ["tmux", "-L", socket, "show-options", "-t", session, "-v", option],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 def test_server_lifecycle_and_exact_session_matching(socket: str) -> None:
     assert tmux.server_alive(socket) is False
     tmux.ensure_server(socket)
@@ -110,6 +119,16 @@ def test_viewer_session_is_grouped_and_can_be_killed(socket: str) -> None:
     tmux.kill_session(socket, "view-one")
     assert tmux.has_session(socket, "view-one") is False
     assert tmux.has_session(socket, "session-base") is True
+
+
+def test_viewer_session_hides_the_tmux_status_bar(socket: str) -> None:
+    tmux.ensure_server(socket)
+    new(socket, "session-base")
+
+    tmux.new_viewer_session(socket, "view-one", "session-base")
+
+    assert show_option(socket, "view-one", "status") == "off"
+    assert show_option(socket, "session-base", "status") != "off"
 
 
 def test_pane_state_reports_alive_and_dead_processes(socket: str) -> None:

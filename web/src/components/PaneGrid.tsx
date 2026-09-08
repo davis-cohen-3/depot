@@ -5,13 +5,13 @@ import { MarkdownPane } from './MarkdownPane.tsx';
 
 interface PaneGridProps {
   panes: Pane[];
+  // tmux sessions that belong to a session row, so a dev-app pane offers Close pane alone.
+  endable: ReadonlySet<string>;
   onClose: (id: string) => void;
+  onEndSession: (tmuxSession: string) => void;
 }
 
-export function PaneGrid({ panes, onClose }: PaneGridProps) {
-  if (panes.length === 0) {
-    return <main className="grid empty">select a session from the tree</main>;
-  }
+export function PaneGrid({ panes, endable, onClose, onEndSession }: PaneGridProps) {
   return (
     <main className="grid" data-count={panes.length}>
       {panes.map((pane) => {
@@ -40,7 +40,13 @@ export function PaneGrid({ panes, onClose }: PaneGridProps) {
           );
         }
         return (
-          <TerminalPane key={pane.id} session={pane.session} title={pane.title} onClose={onClose} />
+          <TerminalPane
+            key={pane.id}
+            session={pane.session}
+            title={pane.title}
+            onClose={onClose}
+            onEndSession={endable.has(pane.session) ? () => onEndSession(pane.session) : undefined}
+          />
         );
       })}
     </main>

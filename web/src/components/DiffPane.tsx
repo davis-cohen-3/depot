@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchDiff, type WorktreeDiff } from '../api.ts';
+import { CloseIcon, RefreshIcon } from './PaneIcons.tsx';
 
 interface DiffPaneProps {
   paneId: string;
@@ -26,15 +27,26 @@ export function DiffPane({ paneId, project, worktree, title, onClose }: DiffPane
 
   useEffect(load, [load]);
 
+  const files = diff?.files.length ?? 0;
+  const additions = diff?.files.reduce((total, file) => total + file.additions, 0) ?? 0;
+  const deletions = diff?.files.reduce((total, file) => total + file.deletions, 0) ?? 0;
+
   return (
-    <section className="pane diff-pane">
+    <section className="pane">
       <header className="pane-header">
         <span className="pane-title">{title}</span>
-        <button className="pane-refresh" onClick={load} title="refresh diff">
-          ↻
+        {diff ? (
+          <span className="pane-meta">
+            {files} {files === 1 ? 'file' : 'files'} · <span className="add">+{additions}</span>{' '}
+            <span className="del">−{deletions}</span>
+          </span>
+        ) : null}
+        <span className="spacer" />
+        <button className="pane-icon" aria-label={`Refresh ${title}`} onClick={load}>
+          <RefreshIcon />
         </button>
-        <button className="pane-close" onClick={() => onClose(paneId)} title="close pane">
-          ×
+        <button className="pane-icon" aria-label={`Close ${title}`} onClick={() => onClose(paneId)}>
+          <CloseIcon />
         </button>
       </header>
       <div className="pane-body diff-body">
@@ -43,7 +55,7 @@ export function DiffPane({ paneId, project, worktree, title, onClose }: DiffPane
         {diff?.files.map((file) => (
           <div className="diff-file" key={file.path}>
             <div className="diff-file-head">
-              <span className={`diff-status ${file.status}`}>{file.status}</span>
+              <span className="diff-status">{file.status}</span>
               <span className="diff-path">
                 {file.old_path ? `${file.old_path} → ${file.path}` : file.path}
               </span>

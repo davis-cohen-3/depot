@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { SessionNode, TrashConflict, Tree as TreeData } from './api.ts';
+import type { SessionNode, TrashConflict, Tree as TreeData, WorktreeNode } from './api.ts';
 
 const mocks = vi.hoisted(() => ({
   fetchTree: vi.fn(),
@@ -19,24 +19,30 @@ const eventsMock = vi.hoisted(() => ({
   reconnect: vi.fn(),
 }));
 
+const phone = vi.hoisted(() => ({ value: false }));
+
 vi.mock('./api.ts', () => mocks);
 vi.mock('./useEvents.ts', () => ({
   useEvents: () => ({ status: eventsMock.status, reconnect: eventsMock.reconnect }),
 }));
+vi.mock('./useIsPhone.ts', () => ({ useIsPhone: () => phone.value }));
 vi.mock('./components/TerminalPane.tsx', () => ({
   TerminalPane: ({
     session,
     title,
     onClose,
+    onEndSession,
   }: {
     session: string;
     title: string;
     onClose: (id: string) => void;
+    onEndSession?: () => void;
   }) => (
     <div data-testid="terminal-pane">
       <span>{title}</span>
       <span>{session}</span>
-      <button onClick={() => onClose(session)}>close pane</button>
+      <button onClick={() => onClose(session)}>close pane {title}</button>
+      {onEndSession ? <button onClick={onEndSession}>end session {title}</button> : null}
     </div>
   ),
 }));
@@ -49,285 +55,566 @@ vi.mock('./components/MarkdownPane.tsx', () => ({
 
 import { App } from './App.tsx';
 
-const session: SessionNode = {
-  id: 'session-1',
-  project: 'depot',
-  worktree: 'main',
-  tmux_session: 'session-main',
-  launcher: 'codex',
-  provider: 'codex',
-  kind: 'agent',
-  created_at: '2026-08-03T10:00:00Z',
-  closed_at: null,
-  last_seen_at: '2026-08-03T10:00:00Z',
-  live: true,
-  state: 'live',
-};
-
-const tree: TreeData = {
-  projects: [
-    {
-      name: 'depot',
-      repo: '/repo',
-      dev: true,
-      worktrees: [
-        {
-          name: 'main',
-          path: '/worktrees/main',
-          branch: 'main',
-          dirty: true,
-          ahead: 1,
-          behind: 0,
-          missing: false,
-          sessions: [session],
-          dev_app: null,
-        },
-      ],
-    },
-  ],
-  unassigned_sessions: [],
-  launchers: [
-    { name: 'codex', launch: 'codex', provider: 'codex', kind: 'agent' },
-    { name: 'shell', launch: 'bash', provider: null, kind: 'terminal' },
-  ],
-};
-
-const newSession: SessionNode = {
-  ...session,
-  id: 'session-2',
-  tmux_session: 'session-new',
-  launcher: 'shell',
-  provider: null,
-  kind: 'terminal',
-};
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  window.localStorage.clear();
-  eventsMock.status = 'online';
-  mocks.fetchTree.mockResolvedValue(tree);
-  mocks.addProject.mockResolvedValue({ name: 'payments' });
-  mocks.launchSession.mockResolvedValue(newSession);
-  mocks.closeSession.mockResolvedValue(undefined);
-  mocks.createWorktree.mockResolvedValue({});
-  mocks.trashWorktree.mockResolvedValue(undefined);
-  mocks.startDevApp.mockResolvedValue({ session: 'dev-depot--main', state: 'live', port: 43123 });
-  mocks.stopDevApp.mockResolvedValue(undefined);
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  window.history.replaceState({}, '', '/');
-});
-
-function conflictError(detail: TrashConflict): Error {
-  return Object.assign(new Error(`conflict: ${detail.code}`), { detail });
+function session(overrides: Partial<SessionNode> & { id: string }): SessionNode {
+  return {
+    project: 'depot',
+    worktree: 'main',
+    tmux_session: `tmux-${overrides.id}`,
+    launcher: 'codex',
+    provider: 'codex',
+    kind: 'agent',
+    created_at: '2026-08-03T10:00:00Z',
+    closed_at: null,
+    last_seen_at: '2026-08-03T10:00:00Z',
+    live: true,
+    state: 'live',
+    ...overrides,
+  };
 }
 
-test('opens an ordinary worktree as an operational control room', async () => {
-  render(<App />);
-  await screen.findByText('session-main');
+function worktree(overrides: Partial<WorktreeNode> & { name: string }): WorktreeNode {
+  return {
+    path: `/worktrees/${overrides.name}`,
+    branch: `feat/${overrides.name}`,
+    dirty: false,
+    ahead: 0,
+    behind: 0,
+    missing: false,
+    sessions: [],
+    dev_app: null,
+    ...overrides,
+  };
+}
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open worktree main' }));
+const main = worktree({
+  name: 'main',
+  branch: 'main',
+  dirty: true,
+  ahead: 1,
+  sessions: [session({ id: 'session-1' })],
+});
+const side = worktree({ name: 'side' });
 
-  expect(await screen.findByRole('heading', { name: 'main' })).toBeTruthy();
-  expect(screen.getByText('Dirty Git worktree')).toBeTruthy();
-  expect(
-    screen.queryByText(/initialize|checkpoint|objective|memory readiness|archive/i),
-  ).toBeNull();
+function treeOf(...worktrees: WorktreeNode[]): TreeData {
+  return {
+    projects: [{ name: 'depot', repo: '/repo', dev: true, worktrees }],
+    unassigned_sessions: [],
+    launchers: [
+      { name: 'codex', launch: 'codex', provider: 'codex', kind: 'agent' },
+      { name: 'shell', launch: 'zsh', provider: null, kind: 'terminal' },
+    ],
+  };
+}
+
+const clone = (): TreeData => treeOf(main, side);
+
+const devRunning = (): TreeData =>
+  treeOf(
+    worktree({
+      name: 'main',
+      sessions: [session({ id: 'session-1' })],
+      dev_app: { session: 'dev-main', state: 'live', port: 43005 },
+    }),
+    side,
+  );
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.history.replaceState({}, '', '/');
+  phone.value = false;
+  eventsMock.status = 'online';
+  vi.clearAllMocks();
+  mocks.fetchTree.mockResolvedValue(clone());
 });
 
-test('opens an existing session without launching anything', async () => {
+afterEach(cleanup);
+
+async function renderApp() {
   render(<App />);
-  await screen.findByText('session-main');
+  await screen.findByLabelText('Select worktree main');
+}
 
-  fireEvent.click(screen.getByText('session-main'));
-
-  expect(await screen.findByTestId('terminal-pane')).toBeTruthy();
-  expect(mocks.launchSession).not.toHaveBeenCalled();
+test('the rail lists worktrees and their sessions; the empty stage waits for a selection', async () => {
+  await renderApp();
+  expect(screen.getByLabelText('Select worktree side')).toBeTruthy();
+  expect(screen.getByLabelText('Open session codex in main')).toBeTruthy();
+  expect(screen.getByText('Select a worktree')).toBeTruthy();
 });
 
-test('launches an opaque preset without a prompt field', async () => {
-  render(<App />);
-  await screen.findByText('session-main');
-
-  fireEvent.click(screen.getByTitle('launch in main'));
-  fireEvent.change(screen.getByLabelText('launcher'), { target: { value: 'shell' } });
-  fireEvent.click(screen.getByText('launch'));
-
-  expect(mocks.launchSession).toHaveBeenCalledWith('depot', 'main', 'shell');
-  expect(screen.queryByLabelText('prompt')).toBeNull();
-  await waitFor(() => expect(screen.getByText('session-new')).toBeTruthy());
+test('selecting a worktree shows its context bar and launcher buttons', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(screen.getByText('Launch a session')).toBeTruthy();
+  expect(screen.getByLabelText('Launch codex')).toBeTruthy();
+  expect(screen.getByLabelText('Launch shell')).toBeTruthy();
 });
 
-test('close, create, diff, file, dev, and trash controls use operational callbacks', async () => {
-  render(<App />);
-  await screen.findByText('session-main');
+test('launching sends only project, worktree and launcher, and opens the pane', async () => {
+  mocks.launchSession.mockResolvedValue(session({ id: 'session-2', tmux_session: 'tmux-new' }));
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('Launch codex'));
 
-  fireEvent.click(screen.getByTitle('close session-main'));
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(mocks.launchSession).toHaveBeenCalledWith('depot', 'main', 'codex');
+  expect(screen.getByText('tmux-new')).toBeTruthy();
+});
+
+test('a session row click shows its session and selects the worktree', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+  expect(screen.getByText('codex · main')).toBeTruthy();
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+});
+
+test('clicking an open session row never closes it', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
+});
+
+test('a fourth pane evicts the oldest of three', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: ['a', 'b', 'c', 'd'].map((id) =>
+          session({ id, tmux_session: `tmux-${id}`, launcher: 'codex' }),
+        ),
+      }),
+    ),
+  );
+  await renderApp();
+
+  for (const label of ['codex 1', 'codex 2', 'codex 3', 'codex 4']) {
+    fireEvent.click(screen.getByLabelText(`Open session ${label} in main`));
+  }
+  const titles = screen.getAllByTestId('terminal-pane').map((pane) => pane.textContent);
+  expect(titles).toHaveLength(3);
+  expect(titles[0]).toContain('codex 2 · main');
+  expect(titles[2]).toContain('codex 4 · main');
+});
+
+test('duplicate launchers are ordinalled in created_at order', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: [
+          session({ id: 'late', tmux_session: 'tmux-late', created_at: '2026-08-03T12:00:00Z' }),
+          session({ id: 'early', tmux_session: 'tmux-early', created_at: '2026-08-03T09:00:00Z' }),
+        ],
+      }),
+    ),
+  );
+  await renderApp();
+  expect(screen.getByLabelText('Open session codex 1 in main')).toBeTruthy();
+  expect(screen.getByLabelText('Open session codex 2 in main')).toBeTruthy();
+});
+
+test('diff and file panes open from the context bar', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByText('Diff'));
+  fireEvent.click(screen.getByText('File'));
+  expect(screen.getByTestId('diff-pane').textContent).toBe('diff · main');
+  expect(screen.getByTestId('markdown-pane').textContent).toBe('file · main');
+  expect(screen.getByText('Diff').className).toContain('active');
+});
+
+test('the dev app starts, opens its pane, and stops again', async () => {
+  mocks.fetchTree.mockResolvedValueOnce(clone()).mockResolvedValue(devRunning());
+  mocks.startDevApp.mockResolvedValue({ session: 'dev-main', port: 43005, state: 'live' });
+  mocks.stopDevApp.mockResolvedValue(undefined);
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByText('Start dev'));
+
+  await waitFor(() => expect(screen.getByText('dev · main')).toBeTruthy());
+  expect(mocks.startDevApp).toHaveBeenCalledWith('depot', 'main');
+
+  await waitFor(() => expect(screen.getByText('Stop dev')).toBeTruthy());
+  fireEvent.click(screen.getByText('Stop dev'));
+  expect(mocks.stopDevApp).toHaveBeenCalledWith('depot', 'main');
+});
+
+test('a single-instance conflict offers to swap the running worktree', async () => {
+  const conflict = Object.assign(new Error('conflict'), {
+    detail: { reason: 'single_instance', running_worktree: 'side' },
+  });
+  mocks.startDevApp.mockRejectedValueOnce(conflict);
+  mocks.startDevApp.mockResolvedValue({ session: 'dev-main', port: 43005, state: 'live' });
+  mocks.stopDevApp.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByText('Start dev'));
+
+  await waitFor(() => expect(mocks.stopDevApp).toHaveBeenCalledWith('depot', 'side'));
+  expect(confirm).toHaveBeenCalledWith('Stop side and start main?');
+  confirm.mockRestore();
+});
+
+test('the dev badge opens the dev pane without starting anything', async () => {
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+  expect(screen.getByText('dev · main')).toBeTruthy();
+  expect(mocks.startDevApp).not.toHaveBeenCalled();
+});
+
+test('a dev pane offers no End session', async () => {
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+  expect(screen.queryByText('end session dev · main')).toBeNull();
+});
+
+test('End session confirms, closes the session, and drops the pane', async () => {
+  mocks.closeSession.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByText('end session codex · main'));
+
+  await waitFor(() => expect(screen.queryByTestId('terminal-pane')).toBeNull());
+  expect(confirm).toHaveBeenCalledWith('End this session? Its tmux process will be killed.');
   expect(mocks.closeSession).toHaveBeenCalledWith('session-1');
+  confirm.mockRestore();
+});
 
-  fireEvent.click(screen.getByTitle('new worktree in depot'));
-  fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/x' } });
-  fireEvent.click(screen.getByText('create worktree'));
-  expect(mocks.createWorktree).toHaveBeenCalledWith('depot', 'feat/x');
+test('Close pane drops the pane and never ends the session', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByText('close pane codex · main'));
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(mocks.closeSession).not.toHaveBeenCalled();
+});
 
-  fireEvent.click(screen.getByTitle('diff for main'));
-  fireEvent.click(screen.getByTitle('files in main'));
+test('a new worktree is created with a base and becomes the selection', async () => {
+  mocks.createWorktree.mockResolvedValue({
+    project: 'depot',
+    name: 'thing',
+    path: '/worktrees/thing',
+    branch: 'feat/thing',
+    missing: false,
+  });
+  const created = treeOf(main, side, worktree({ name: 'thing' }));
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('New worktree in depot'));
+  fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/thing' } });
+  fireEvent.change(screen.getByLabelText('base'), { target: { value: 'origin/dev' } });
+  mocks.fetchTree.mockResolvedValue(created);
+  fireEvent.click(screen.getByText('Create'));
+
+  await waitFor(() => expect(screen.getByLabelText('depot / thing')).toBeTruthy());
+  expect(mocks.createWorktree).toHaveBeenCalledWith('depot', 'feat/thing', 'origin/dev');
+});
+
+test('a new worktree without a base leaves the base to the daemon', async () => {
+  mocks.createWorktree.mockResolvedValue({
+    project: 'depot',
+    name: 'thing',
+    path: '/worktrees/thing',
+    branch: 'feat/thing',
+    missing: false,
+  });
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('New worktree in depot'));
+  fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/thing' } });
+  fireEvent.click(screen.getByText('Create'));
+  await waitFor(() => expect(mocks.createWorktree).toHaveBeenCalledWith('depot', 'feat/thing', ''));
+});
+
+test('trash confirms, closes the worktree panes, and clears the selection', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const emptied = treeOf(side);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  mocks.fetchTree.mockResolvedValue(emptied);
+  fireEvent.click(screen.getByText('Trash main'));
+
+  await waitFor(() => expect(screen.queryByTestId('terminal-pane')).toBeNull());
+  expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main');
+  expect(screen.getByText('Select a worktree')).toBeTruthy();
+  confirm.mockRestore();
+});
+
+test('trash closes the worktree dev, diff and file panes too', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.fetchTree.mockResolvedValue(devRunning());
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+  fireEvent.click(screen.getByText('Diff'));
+  fireEvent.click(screen.getByText('File'));
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
   expect(screen.getByTestId('diff-pane')).toBeTruthy();
   expect(screen.getByTestId('markdown-pane')).toBeTruthy();
 
-  fireEvent.click(screen.getByTitle('start dev app in main'));
-  await waitFor(() => expect(mocks.startDevApp).toHaveBeenCalledWith('depot', 'main'));
+  mocks.fetchTree.mockResolvedValue(treeOf(side));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
 
-  fireEvent.click(screen.getByTitle('trash main'));
-  expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main');
+  await waitFor(() => expect(screen.queryByTestId('terminal-pane')).toBeNull());
+  expect(screen.queryByTestId('diff-pane')).toBeNull();
+  expect(screen.queryByTestId('markdown-pane')).toBeNull();
+  confirm.mockRestore();
 });
 
-test('a dirty-worktree trash conflict offers a confirmed allow-dirty retry', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(
-    conflictError({ code: 'dirty_worktree', dirty: true, message: 'worktree is dirty' }),
+test('a dirty worktree asks a second time before discarding changes', async () => {
+  const dirty = Object.assign(new Error('conflict'), {
+    detail: {
+      code: 'dirty_worktree',
+      dirty: true,
+      message: 'uncommitted changes',
+    } satisfies TrashConflict,
+  });
+  mocks.trashWorktree.mockRejectedValueOnce(dirty);
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main', true));
+  expect(confirm).toHaveBeenCalledWith(
+    '"main" has uncommitted changes. Trash it anyway and discard them?',
   );
-  render(<App />);
-  await screen.findByText('session-main');
-
-  fireEvent.click(screen.getByTitle('trash main'));
-
-  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledTimes(2));
-  expect(mocks.trashWorktree).toHaveBeenLastCalledWith('depot', 'main', true);
-});
-
-test('declining the allow-dirty confirm leaves the worktree alone', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(
-    conflictError({ code: 'dirty_worktree', dirty: true, message: 'worktree is dirty' }),
-  );
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true).mockReturnValueOnce(false);
-  render(<App />);
-  await screen.findByText('session-main');
-
-  fireEvent.click(screen.getByTitle('trash main'));
-
-  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
-  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
 });
 
 test('a running dev app blocks trash with a readable message', async () => {
-  mocks.trashWorktree.mockRejectedValueOnce(
-    conflictError({ code: 'dev_app_running', session: 'dev-depot--main' }),
-  );
-  render(<App />);
-  await screen.findByText('session-main');
-
-  fireEvent.click(screen.getByTitle('trash main'));
-
-  expect(await screen.findByText(/dev app is still running/)).toBeTruthy();
-  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
-});
-
-test('a /session/<id> deep link opens its terminal once the tree resolves', async () => {
-  window.history.replaceState({}, '', '/session/session-1');
-  render(<App />);
-
-  const pane = await screen.findByTestId('terminal-pane');
-  expect(within(pane).getByText('session-main')).toBeTruthy();
-  expect(window.location.pathname).toBe('/');
-  expect(mocks.launchSession).not.toHaveBeenCalled();
-});
-
-test('a deep link evicts the oldest restored pane when the layout is full', async () => {
-  const other: SessionNode = { ...session, id: 'session-9', tmux_session: 'session-nine' };
-  mocks.fetchTree.mockResolvedValue({
-    ...tree,
-    projects: [
-      {
-        ...tree.projects[0]!,
-        worktrees: [{ ...tree.projects[0]!.worktrees[0]!, sessions: [session, other] }],
-      },
-    ],
+  const running = Object.assign(new Error('conflict'), {
+    detail: { code: 'dev_app_running', session: 'dev-main' } satisfies TrashConflict,
   });
+  mocks.trashWorktree.mockRejectedValue(running);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('its dev app is still running');
+  fireEvent.click(screen.getByLabelText('Dismiss error'));
+  expect(screen.queryByRole('alert')).toBeNull();
+  confirm.mockRestore();
+});
+
+test('a confirmation_required conflict surfaces without a second trash attempt', async () => {
+  const needsConfirm = Object.assign(new Error('/api/worktrees conflict: confirmation_required'), {
+    detail: {
+      code: 'confirmation_required',
+      project: 'depot',
+      worktree: 'main',
+    } satisfies TrashConflict,
+  });
+  mocks.trashWorktree.mockRejectedValue(needsConfirm);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('confirmation_required');
+  // only the dirty conflict retries; every other shape is reported as-is
+  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
+});
+
+test('a missing worktree disables every action but New worktree', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({ name: 'main', missing: true, path: null, branch: null, dirty: null, ahead: null }),
+    ),
+  );
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect((screen.getByLabelText('Launch') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Diff') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('More actions'));
+  expect((screen.getByText('New worktree in depot') as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a deep link opens its session and selects the worktree', async () => {
+  window.history.replaceState({}, '', '/session/session-1');
+  await renderApp();
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(screen.getByText('codex · main')).toBeTruthy();
+  expect(screen.getByText('depot / main')).toBeTruthy();
+  expect(window.location.pathname).toBe('/');
+});
+
+test('the selection round-trips through localStorage', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+  await waitFor(() =>
+    expect(window.localStorage.getItem('depot.selected.v1')).toBe(
+      JSON.stringify({ project: 'depot', worktree: 'side' }),
+    ),
+  );
+  cleanup();
+  await renderApp();
+  await waitFor(() => expect(screen.getByLabelText('depot / side')).toBeTruthy());
+});
+
+test('a stored selection whose worktree is gone is dropped', async () => {
+  window.localStorage.setItem(
+    'depot.selected.v1',
+    JSON.stringify({ project: 'depot', worktree: 'vanished' }),
+  );
+  await renderApp();
+  expect(screen.getByText('Select a worktree')).toBeTruthy();
+  expect(screen.queryByLabelText('depot / vanished')).toBeNull();
+});
+
+test('a stored pane whose session died is not restored', async () => {
   window.localStorage.setItem(
     'depot.panes.v1',
     JSON.stringify([
-      { kind: 'terminal', id: 'session-nine', title: 'nine', session: 'session-nine' },
-      { kind: 'diff', id: 'diff:depot/main', title: 'd', project: 'depot', worktree: 'main' },
-      { kind: 'markdown', id: 'file:depot/main', title: 'f', project: 'depot', worktree: 'main' },
+      { kind: 'terminal', id: 'tmux-dead', title: 'dead', session: 'tmux-dead' },
+      { kind: 'terminal', id: 'tmux-session-1', title: 'codex', session: 'tmux-session-1' },
     ]),
   );
-  window.history.replaceState({}, '', '/session/session-1');
-  render(<App />);
-
-  await screen.findByTestId('diff-pane');
-  await waitFor(() => {
-    const panes = screen.getAllByTestId('terminal-pane');
-    expect(panes).toHaveLength(1);
-    expect(within(panes[0]!).getByText('session-main')).toBeTruthy();
-  });
-  expect(screen.getByTestId('markdown-pane')).toBeTruthy();
+  await renderApp();
+  await waitFor(() => expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1));
+  expect(screen.getByText('codex · main')).toBeTruthy();
 });
 
-test('exhausted event retries surface an offline banner whose reconnect refetches', async () => {
+test('a stored dev pane is restored while its dev app is live', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'dev-main', title: 'dev · main', session: 'dev-main' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await renderApp();
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(screen.getByText('dev · main')).toBeTruthy();
+});
+
+test('a stored dev pane whose dev app exited is not restored', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'dev-main', title: 'dev · main', session: 'dev-main' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: [session({ id: 'session-1' })],
+        dev_app: { session: 'dev-main', state: 'exited', port: null },
+      }),
+      side,
+    ),
+  );
+  await renderApp();
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+});
+
+test('offline shows the reconnect control and refetches on demand', async () => {
   eventsMock.status = 'offline';
-  render(<App />);
-  await screen.findByText('session-main');
-
-  expect(screen.getByText(/tree may be stale/)).toBeTruthy();
-  const fetches = mocks.fetchTree.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
-
+  await renderApp();
+  expect(screen.getByText('offline')).toBeTruthy();
+  mocks.fetchTree.mockClear();
+  fireEvent.click(screen.getByText('Reconnect'));
   expect(eventsMock.reconnect).toHaveBeenCalled();
-  expect(mocks.fetchTree.mock.calls.length).toBeGreaterThan(fetches);
+  await waitFor(() => expect(mocks.fetchTree).toHaveBeenCalled());
 });
 
-test('the sidebar refresh control refetches the tree on demand', async () => {
-  render(<App />);
-  await screen.findByText('session-main');
-
-  const fetches = mocks.fetchTree.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh tree' }));
-
-  expect(mocks.fetchTree.mock.calls.length).toBeGreaterThan(fetches);
-});
-
-// `setup_cmd` is what carries the harness into a new worktree and is the only hook that runs
-// before a checkout is usable, so a project registered here without one is silently half-built.
-test('project registration sends both the setup command and the dev command', async () => {
-  render(<App />);
-  await screen.findByText('session-main');
-
+test('a project is registered from the rail header', async () => {
+  mocks.addProject.mockResolvedValue({ name: 'new' });
+  await renderApp();
   fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
-  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'payments' } });
+  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'new' } });
   fireEvent.change(screen.getByLabelText('local repository'), {
-    target: { value: '/repo/payments' },
+    target: { value: '/repo/new' },
   });
-  fireEvent.change(screen.getByLabelText('setup command'), { target: { value: 'make setup' } });
-  fireEvent.change(screen.getByLabelText('dev command'), { target: { value: 'npm run dev' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add local project' }));
-
-  expect(mocks.addProject).toHaveBeenCalledWith({
-    name: 'payments',
-    source: { kind: 'local', path: '/repo/payments' },
-    setup_cmd: 'make setup',
-    dev_cmd: 'npm run dev',
-    single_instance: true,
+  fireEvent.click(screen.getByText('Add local project'));
+  await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
+  expect(mocks.addProject.mock.lastCall?.[0]).toMatchObject({
+    name: 'new',
+    source: { kind: 'local', path: '/repo/new' },
   });
 });
 
-test('project registration omits the setup command when it is left blank', async () => {
+test('a tree fetch failure surfaces in the error strip', async () => {
+  mocks.fetchTree.mockRejectedValue(new Error('daemon down'));
   render(<App />);
-  await screen.findByText('session-main');
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('daemon down');
+});
 
-  fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
-  fireEvent.change(screen.getByLabelText('project name'), { target: { value: 'payments' } });
-  fireEvent.change(screen.getByLabelText('local repository'), {
-    target: { value: '/repo/payments' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Add local project' }));
+test('the phone fallback shows the rail, then one pane with a back button', async () => {
+  phone.value = true;
+  await renderApp();
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
 
-  expect(mocks.addProject).toHaveBeenCalledWith({
-    name: 'payments',
-    source: { kind: 'local', path: '/repo/payments' },
-    single_instance: true,
-  });
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  const pane = screen.getByTestId('terminal-pane');
+  expect(within(pane).getByText('codex · main')).toBeTruthy();
+  expect(screen.queryByLabelText('Select worktree main')).toBeNull();
+
+  fireEvent.click(screen.getByLabelText('Back to list'));
+  expect(screen.getByLabelText('Select worktree main')).toBeTruthy();
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+});
+
+test('ending the session shown full-screen returns to the list, never another session', async () => {
+  phone.value = true;
+  mocks.closeSession.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: [
+          session({ id: 'a', tmux_session: 'tmux-a', created_at: '2026-08-03T09:00:00Z' }),
+          session({ id: 'b', tmux_session: 'tmux-b', created_at: '2026-08-03T12:00:00Z' }),
+        ],
+      }),
+    ),
+  );
+  await renderApp();
+
+  // open both, so the deck still holds one after the other ends
+  fireEvent.click(screen.getByLabelText('Open session codex 1 in main'));
+  fireEvent.click(screen.getByLabelText('Back to list'));
+  fireEvent.click(screen.getByLabelText('Open session codex 2 in main'));
+  expect(within(screen.getByTestId('terminal-pane')).getByText('codex 2 · main')).toBeTruthy();
+
+  fireEvent.click(screen.getByText('end session codex 2 · main'));
+  await waitFor(() => expect(mocks.closeSession).toHaveBeenCalledWith('b'));
+
+  // the remaining pane belongs to a different session — it must not be swapped in silently
+  await waitFor(() => expect(screen.getByLabelText('Select worktree main')).toBeTruthy());
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  confirm.mockRestore();
+});
+
+test('the phone fallback keeps the context bar actions reachable', async () => {
+  phone.value = true;
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(screen.getByLabelText('Launch')).toBeTruthy();
+  expect(screen.getByText('Diff')).toBeTruthy();
+  expect(screen.getByLabelText('More actions')).toBeTruthy();
 });

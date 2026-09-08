@@ -10,26 +10,21 @@ const terminal = (session: string): Pane => ({
   session,
 });
 
-test('toggle opens then closes a pane; close removes it', () => {
-  const { result } = renderHook(() => usePanes());
-
-  act(() => result.current.toggle(terminal('session-a')));
-  act(() => result.current.toggle(terminal('session-b')));
-  expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-a', 'session-b']);
-
-  act(() => result.current.toggle(terminal('session-a')));
-  expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-b']);
-
-  act(() => result.current.close('session-b'));
-  expect(result.current.panes).toEqual([]);
-});
-
-test('open adds an absent pane and is a no-op when it is already open', () => {
+test('open adds a pane; close removes it', () => {
   const { result } = renderHook(() => usePanes());
 
   act(() => result.current.open(terminal('session-a')));
-  expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-a']);
+  act(() => result.current.open(terminal('session-b')));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-a', 'session-b']);
 
+  act(() => result.current.close('session-a'));
+  expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-b']);
+});
+
+test('opening an already-open pane never closes it', () => {
+  const { result } = renderHook(() => usePanes());
+
+  act(() => result.current.open(terminal('session-a')));
   act(() => result.current.open(terminal('session-a')));
   expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-a']);
 });
@@ -37,9 +32,9 @@ test('open adds an absent pane and is a no-op when it is already open', () => {
 test('diff and markdown panes coexist with terminals, keyed by id', () => {
   const { result } = renderHook(() => usePanes());
 
-  act(() => result.current.toggle(terminal('session-a')));
+  act(() => result.current.open(terminal('session-a')));
   act(() =>
-    result.current.toggle({
+    result.current.open({
       kind: 'diff',
       id: 'diff:depot/main',
       title: 'diff · main',
@@ -48,7 +43,7 @@ test('diff and markdown panes coexist with terminals, keyed by id', () => {
     }),
   );
   act(() =>
-    result.current.toggle({
+    result.current.open({
       kind: 'markdown',
       id: 'md:depot/main',
       title: 'md · main',
@@ -59,19 +54,11 @@ test('diff and markdown panes coexist with terminals, keyed by id', () => {
 
   expect(result.current.panes.map((pane) => pane.kind)).toEqual(['terminal', 'diff', 'markdown']);
 
-  act(() =>
-    result.current.toggle({
-      kind: 'diff',
-      id: 'diff:depot/main',
-      title: 'x',
-      project: 'depot',
-      worktree: 'main',
-    }),
-  );
+  act(() => result.current.close('diff:depot/main'));
   expect(result.current.panes.map((pane) => pane.id)).toEqual(['session-a', 'md:depot/main']);
 });
 
-test('the compose deck keeps at most three deliberate panes', () => {
+test('open admits into a full deck by evicting the oldest pane', () => {
   const { result } = renderHook(() => usePanes());
 
   act(() => result.current.open(terminal('session-a')));
@@ -80,27 +67,12 @@ test('the compose deck keeps at most three deliberate panes', () => {
   act(() => result.current.open(terminal('session-d')));
 
   expect(result.current.panes.map((pane) => pane.id)).toEqual([
-    'session-a',
     'session-b',
     'session-c',
+    'session-d',
   ]);
-});
 
-test('openEvicting admits into a full deck by evicting the oldest pane', () => {
-  const { result } = renderHook(() => usePanes());
-
-  act(() => result.current.open(terminal('session-a')));
-  act(() => result.current.open(terminal('session-b')));
   act(() => result.current.open(terminal('session-c')));
-  act(() => result.current.openEvicting(terminal('session-d')));
-
-  expect(result.current.panes.map((pane) => pane.id)).toEqual([
-    'session-b',
-    'session-c',
-    'session-d',
-  ]);
-
-  act(() => result.current.openEvicting(terminal('session-c')));
   expect(result.current.panes.map((pane) => pane.id)).toEqual([
     'session-b',
     'session-c',
@@ -108,14 +80,17 @@ test('openEvicting admits into a full deck by evicting the oldest pane', () => {
   ]);
 });
 
-test('tree toggles cannot bypass the three-pane limit', () => {
+test('replace caps a restored layout at three panes', () => {
   const { result } = renderHook(() => usePanes());
 
-  act(() => result.current.toggle(terminal('session-a')));
-  act(() => result.current.toggle(terminal('session-b')));
-  act(() => result.current.toggle(terminal('session-c')));
-  act(() => result.current.toggle(terminal('session-d')));
-
+  act(() =>
+    result.current.replace([
+      terminal('session-a'),
+      terminal('session-b'),
+      terminal('session-c'),
+      terminal('session-d'),
+    ]),
+  );
   expect(result.current.panes.map((pane) => pane.id)).toEqual([
     'session-a',
     'session-b',

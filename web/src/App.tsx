@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   addProject,
   closeSession,
@@ -10,34 +10,67 @@ import {
   trashWorktree,
   type AddProjectInput,
   type DevConflict,
+  type SessionNode,
   type TrashConflict,
   type Tree as TreeData,
 } from './api.ts';
 import { sessionIdFromPath } from './deeplink.ts';
-import { sessionTitle } from './sessionTitle.ts';
+import {
+  allSessions,
+  findWorktree,
+  paneTitle,
+  sessionLabels,
+  unassignedLabel,
+} from './tree-model.ts';
 import { AddProjectForm } from './components/AddProjectForm.tsx';
-import { Dashboard } from './components/Dashboard.tsx';
+import { ContextBar, type ContextMenu } from './components/ContextBar.tsx';
+import { EmptyStage } from './components/EmptyStage.tsx';
+import { NewWorktreeForm } from './components/NewWorktreeForm.tsx';
 import { PaneGrid } from './components/PaneGrid.tsx';
-import { Tree } from './components/Tree.tsx';
-import { WorktreeOverview } from './components/WorktreeOverview.tsx';
+import { Rail } from './components/Rail.tsx';
 import { isDepotUpdateReady, subscribeDepotUpdates } from './pwa.ts';
 import { useEvents } from './useEvents.ts';
+import { useIsPhone } from './useIsPhone.ts';
 import { restorePanes, usePanes, type Pane } from './usePanes.ts';
+
+type Selection = { project: string; worktree: string };
+
+const PANES_KEY = 'depot.panes.v1';
+const SELECTED_KEY = 'depot.selected.v1';
+
+function readSelection(): Selection | null {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(SELECTED_KEY) ?? 'null');
+    if (!parsed || typeof parsed !== 'object') return null;
+    const { project, worktree } = parsed as Record<string, unknown>;
+    return typeof project === 'string' && typeof worktree === 'string'
+      ? { project, worktree }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export function App() {
   const [tree, setTree] = useState<TreeData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Hydrated lazily from storage and only ever *painted* through findWorktree below, so a stale
+  // depot.selected.v1 resolves to nothing rather than dressing the stage as another worktree.
+  const [selected, setSelected] = useState<Selection | null>(readSelection);
+  const [menu, setMenu] = useState<ContextMenu>(null);
+  const [creatingWorktree, setCreatingWorktree] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
-  const [selected, setSelected] = useState<{ project: string; worktree: string } | null>(null);
+  const [phoneView, setPhoneView] = useState<'list' | 'pane'>('list');
+  const [activePaneId, setActivePaneId] = useState<string | null>(null);
+  const { panes, open, close, replace } = usePanes();
+  const phone = useIsPhone();
+  const layoutHydrated = useRef(false);
   const updateReady = useSyncExternalStore(
     subscribeDepotUpdates,
     isDepotUpdateReady,
     isDepotUpdateReady,
   );
-  const layoutHydrated = useRef(false);
-  const { panes, toggle, open, openEvicting, close, replace } = usePanes();
-  const [mobileView, setMobileView] = useState<'tree' | 'navigator' | 'worktree' | 'panes'>('tree');
-  const [mainSurface, setMainSurface] = useState<'dashboard' | 'worktree' | 'panes'>('dashboard');
 
   const refresh = useCallback(() => {
     fetchTree()
@@ -51,68 +84,31 @@ export function App() {
   useEffect(refresh, [refresh]);
   const events = useEvents(refresh);
 
-  const togglePane = useCallback(
+  const openPane = useCallback(
     (pane: Pane) => {
-      const willClose = panes.some((existing) => existing.id === pane.id);
-      toggle(pane);
-      if (!willClose) {
-        setMainSurface('panes');
-        setMobileView('panes');
-      }
-    },
-    [panes, toggle],
-  );
-
-  const toggleTerminal = useCallback(
-    (session: string, title: string) =>
-      togglePane({ kind: 'terminal', id: session, title, session }),
-    [togglePane],
-  );
-
-  const openTerminal = useCallback(
-    (session: string, title: string) => {
-      open({ kind: 'terminal', id: session, title, session });
-      setMainSurface('panes');
-      setMobileView('panes');
+      open(pane);
+      setActivePaneId(pane.id);
+      setPhoneView('pane');
+      setMenu(null);
     },
     [open],
   );
 
-  const openDiff = useCallback(
-    (project: string, worktree: string) =>
-      togglePane({
-        kind: 'diff',
-        id: `diff:${project}/${worktree}`,
-        title: `diff · ${worktree}`,
-        project,
-        worktree,
-      }),
-    [togglePane],
-  );
-
-  const openMarkdown = useCallback(
-    (project: string, worktree: string) =>
-      togglePane({
-        kind: 'markdown',
-        id: `file:${project}/${worktree}`,
-        title: `file · ${worktree}`,
-        project,
-        worktree,
-      }),
-    [togglePane],
-  );
-
+  // Restore the persisted layout against the first live tree: a pane whose session has died must
+  // never reconnect to a socket that is gone.
   useEffect(() => {
     if (!tree || layoutHydrated.current) return;
-    const sessions = tree.projects
-      .flatMap((project) => project.worktrees)
-      .flatMap((worktree) => worktree.sessions);
+    layoutHydrated.current = true;
     const liveSessions = new Set(
-      sessions
-        .concat(tree.unassigned_sessions)
+      allSessions(tree)
         .filter((session) => session.live)
         .map((session) => session.tmux_session),
     );
+    for (const project of tree.projects) {
+      for (const worktree of project.worktrees) {
+        if (worktree.dev_app?.state === 'live') liveSessions.add(worktree.dev_app.session);
+      }
+    }
     const liveWorktrees = new Set(
       tree.projects.flatMap((project) =>
         project.worktrees
@@ -121,34 +117,141 @@ export function App() {
       ),
     );
     const restored = restorePanes(
-      window.localStorage.getItem('depot.panes.v1'),
+      window.localStorage.getItem(PANES_KEY),
       liveSessions,
       liveWorktrees,
     );
     if (restored.length > 0) replace(restored);
-    layoutHydrated.current = true;
   }, [replace, tree]);
 
   useEffect(() => {
-    if (layoutHydrated.current) {
-      window.localStorage.setItem('depot.panes.v1', JSON.stringify(panes));
-    }
+    if (!layoutHydrated.current) return;
+    window.localStorage.setItem(PANES_KEY, JSON.stringify(panes));
   }, [panes]);
 
-  const openSessions = new Set(
-    panes.flatMap((pane) => (pane.kind === 'terminal' ? [pane.session] : [])),
+  useEffect(() => {
+    window.localStorage.setItem(SELECTED_KEY, JSON.stringify(selected));
+  }, [selected]);
+
+  const openSessions = useMemo(
+    () => new Set(panes.flatMap((pane) => (pane.kind === 'terminal' ? [pane.session] : []))),
+    [panes],
+  );
+
+  // tmux session → the worktree and label it belongs to, so pane titles and the pane menu follow
+  // the tree rather than whatever was true when the pane was opened.
+  const sessionIndex = useMemo(() => {
+    const index = new Map<string, { title: string; endable: boolean }>();
+    if (!tree) return index;
+    for (const project of tree.projects) {
+      for (const worktree of project.worktrees) {
+        const labels = sessionLabels(worktree.sessions);
+        for (const session of worktree.sessions) {
+          index.set(session.tmux_session, {
+            title: paneTitle('terminal', labels.get(session.id) ?? session.launcher, worktree.name),
+            endable: true,
+          });
+        }
+        if (worktree.dev_app) {
+          index.set(worktree.dev_app.session, {
+            title: paneTitle('dev', '', worktree.name),
+            endable: false,
+          });
+        }
+      }
+    }
+    for (const session of tree.unassigned_sessions) {
+      index.set(session.tmux_session, { title: unassignedLabel(session), endable: true });
+    }
+    return index;
+  }, [tree]);
+
+  const displayPanes = useMemo(
+    () =>
+      panes.map((pane) =>
+        pane.kind === 'terminal'
+          ? { ...pane, title: sessionIndex.get(pane.session)?.title ?? pane.title }
+          : pane,
+      ),
+    [panes, sessionIndex],
+  );
+
+  const endable = useMemo(
+    () =>
+      new Set(
+        [...sessionIndex.entries()]
+          .filter(([, entry]) => entry.endable)
+          .map(([tmuxSession]) => tmuxSession),
+      ),
+    [sessionIndex],
+  );
+
+  const openTerminal = useCallback(
+    (session: string, title: string) => openPane({ kind: 'terminal', id: session, title, session }),
+    [openPane],
+  );
+
+  const handleSelectWorktree = useCallback((project: string, worktree: string) => {
+    setSelected({ project, worktree });
+    setMenu(null);
+  }, []);
+
+  const handleOpenSession = useCallback(
+    (session: SessionNode, label: string) => {
+      if (session.project && session.worktree) {
+        setSelected({ project: session.project, worktree: session.worktree });
+        openTerminal(session.tmux_session, paneTitle('terminal', label, session.worktree));
+      } else {
+        openTerminal(session.tmux_session, unassignedLabel(session));
+      }
+    },
+    [openTerminal],
+  );
+
+  const handleOpenDev = useCallback(
+    (project: string, worktree: string) => {
+      const node = findWorktree(tree, project, worktree);
+      if (!node?.dev_app) return;
+      setSelected({ project, worktree });
+      openTerminal(node.dev_app.session, paneTitle('dev', '', worktree));
+    },
+    [openTerminal, tree],
   );
 
   const handleLaunch = useCallback(
     (project: string, worktree: string, launcher: string) => {
       launchSession(project, worktree, launcher)
         .then((session) => {
-          openTerminal(session.tmux_session, sessionTitle(session));
+          openTerminal(session.tmux_session, paneTitle('terminal', launcher, worktree));
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
     },
     [openTerminal, refresh],
+  );
+
+  const openDiff = useCallback(
+    (project: string, worktree: string) =>
+      openPane({
+        kind: 'diff',
+        id: `diff:${project}/${worktree}`,
+        title: paneTitle('diff', '', worktree),
+        project,
+        worktree,
+      }),
+    [openPane],
+  );
+
+  const openMarkdown = useCallback(
+    (project: string, worktree: string) =>
+      openPane({
+        kind: 'markdown',
+        id: `file:${project}/${worktree}`,
+        title: paneTitle('markdown', '', worktree),
+        project,
+        worktree,
+      }),
+    [openPane],
   );
 
   // Deep link: read /session/<id> once on load, then clean the URL so a refresh doesn't re-fire.
@@ -162,41 +265,29 @@ export function App() {
   }, []);
 
   // Open the deep-linked session once the tree is known (id → tmux session). Unknown ids (a
-  // closed session) resolve to nothing and are dropped. Evicting open: the restored layout can
-  // already fill the pane cap, and a followed link must not be silently dropped.
+  // closed session) resolve to nothing and are dropped.
   useEffect(() => {
     const id = pendingSessionId.current;
     if (!id || !tree) return;
     pendingSessionId.current = null; // one shot: an unknown/closed id is dropped, not re-scanned
-    const session = tree.projects
-      .flatMap((project) => project.worktrees)
-      .flatMap((worktree) => worktree.sessions)
-      .concat(tree.unassigned_sessions)
-      .find((candidate) => candidate.id === id);
+    const session = allSessions(tree).find((candidate) => candidate.id === id);
     if (!session) return;
-    openEvicting({
-      kind: 'terminal',
-      id: session.tmux_session,
-      title: sessionTitle(session),
-      session: session.tmux_session,
-    });
-    setMainSurface('panes');
-    setMobileView('panes');
-  }, [tree, openEvicting]);
+    const label = session.worktree
+      ? (sessionLabels(findWorktree(tree, session.project, session.worktree)?.sessions ?? []).get(
+          session.id,
+        ) ?? session.launcher)
+      : session.launcher;
+    handleOpenSession(session, label);
+  }, [handleOpenSession, tree]);
 
-  const handleCloseSession = useCallback(
-    (sessionId: string) => {
-      if (!window.confirm('Close this session? Its tmux process will be killed.')) return;
-      const allSessions = tree
-        ? tree.projects
-            .flatMap((project) => project.worktrees)
-            .flatMap((worktree) => worktree.sessions)
-            .concat(tree.unassigned_sessions)
-        : [];
-      const tmuxSession = allSessions.find((session) => session.id === sessionId)?.tmux_session;
-      closeSession(sessionId)
+  const handleEndSession = useCallback(
+    (tmuxSession: string) => {
+      const session = allSessions(tree).find((candidate) => candidate.tmux_session === tmuxSession);
+      if (!session) return;
+      if (!window.confirm('End this session? Its tmux process will be killed.')) return;
+      closeSession(session.id)
         .then(() => {
-          if (tmuxSession) close(tmuxSession);
+          close(tmuxSession);
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
@@ -204,17 +295,17 @@ export function App() {
     [close, refresh, tree],
   );
 
-  const handleSelectWorktree = useCallback((project: string, worktree: string) => {
-    setSelected({ project, worktree });
-    setMainSurface('worktree');
-    setMobileView('worktree');
-  }, []);
-
   const handleCreateWorktree = useCallback(
-    (project: string, branch: string) => {
-      createWorktree(project, branch)
-        .then(refresh)
-        .catch((cause: unknown) => setError(String(cause)));
+    (project: string, branch: string, base: string) => {
+      setCreating(true);
+      createWorktree(project, branch, base)
+        .then((created) => {
+          setCreatingWorktree(null);
+          setSelected({ project, worktree: created.name });
+          refresh();
+        })
+        .catch((cause: unknown) => setError(String(cause)))
+        .finally(() => setCreating(false));
     },
     [refresh],
   );
@@ -231,16 +322,10 @@ export function App() {
     [refresh],
   );
 
-  const selectedNode = selected
-    ? (tree?.projects
-        .find((project) => project.name === selected.project)
-        ?.worktrees.find((worktree) => worktree.name === selected.worktree) ?? null)
-    : null;
-
   const openDev = useCallback(
     (project: string, worktree: string) =>
       startDevApp(project, worktree).then((dev) => {
-        openTerminal(dev.session, `dev · ${worktree}`);
+        openTerminal(dev.session, paneTitle('dev', '', worktree));
         refresh();
       }),
     [openTerminal, refresh],
@@ -278,16 +363,17 @@ export function App() {
   const handleTrash = useCallback(
     (project: string, worktree: string) => {
       if (!window.confirm(`Trash worktree "${worktree}"? This removes the Git checkout.`)) return;
-      const sessions =
-        tree?.projects
-          .find((candidate) => candidate.name === project)
-          ?.worktrees.find((candidate) => candidate.name === worktree)
-          ?.sessions.map((session) => session.tmux_session) ?? [];
+      const node = findWorktree(tree, project, worktree);
+      const sessions = node?.sessions.map((session) => session.tmux_session) ?? [];
+      if (node?.dev_app) sessions.push(node.dev_app.session);
       const onTrashed = () => {
         sessions.forEach(close);
-        setSelected(null);
-        setMainSurface('dashboard');
-        setMobileView('tree');
+        close(`diff:${project}/${worktree}`);
+        close(`file:${project}/${worktree}`);
+        setSelected((current) =>
+          current?.project === project && current.worktree === worktree ? null : current,
+        );
+        setMenu(null);
         refresh();
       };
       const conflictMessage = (cause: unknown) => {
@@ -320,190 +406,146 @@ export function App() {
     [close, refresh, tree],
   );
 
-  const activeSurface =
-    mainSurface === 'panes' && panes.length === 0
-      ? selected
-        ? 'worktree'
-        : 'dashboard'
-      : mainSurface === 'worktree' && !selected
-        ? 'dashboard'
-        : mainSurface;
+  const selectedNode = selected ? findWorktree(tree, selected.project, selected.worktree) : null;
+  const selectedProject = selected
+    ? (tree?.projects.find((project) => project.name === selected.project) ?? null)
+    : null;
+  // Strict lookup, no fallback: when the pane behind activePaneId is gone — ended, closed, or
+  // evicted — the phone falls back to the list rather than swapping in whichever pane happens to
+  // be first, which would drop the user into another live agent's terminal.
+  const activePane = displayPanes.find((pane) => pane.id === activePaneId) ?? null;
+  const showPhonePane = phone && phoneView === 'pane' && activePane !== null;
+
+  const contextBar =
+    selected && selectedNode ? (
+      <ContextBar
+        project={selected.project}
+        worktree={selectedNode}
+        launchers={tree?.launchers ?? []}
+        devCapable={selectedProject?.dev ?? false}
+        diffOpen={panes.some((pane) => pane.id === `diff:${selected.project}/${selected.worktree}`)}
+        fileOpen={panes.some((pane) => pane.id === `file:${selected.project}/${selected.worktree}`)}
+        menu={menu}
+        onMenu={setMenu}
+        onLaunch={(launcher) => handleLaunch(selected.project, selected.worktree, launcher)}
+        onStartDev={() => handleStartDev(selected.project, selected.worktree)}
+        onStopDev={() => handleStopDev(selected.project, selected.worktree)}
+        onOpenDiff={() => openDiff(selected.project, selected.worktree)}
+        onOpenFile={() => openMarkdown(selected.project, selected.worktree)}
+        onNewWorktree={() => {
+          setMenu(null);
+          setCreatingWorktree(selected.project);
+        }}
+        onTrash={() => handleTrash(selected.project, selected.worktree)}
+      />
+    ) : null;
+
+  const banner = updateReady ? (
+    <div className="update-banner" role="status">
+      <span>A newer Depot build is ready.</span>
+      <button className="quiet-button" onClick={() => window.location.reload()}>
+        Reload Depot
+      </button>
+    </div>
+  ) : null;
+
+  const errorStrip = error ? (
+    <div className="error-strip" role="alert">
+      <span>{error}</span>
+      <span className="spacer" />
+      <button className="quiet-button" aria-label="Dismiss error" onClick={() => setError(null)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+
+  const rail = (
+    <Rail
+      tree={tree}
+      selected={selected}
+      openSessions={openSessions}
+      offline={events.status === 'offline'}
+      onSelectWorktree={handleSelectWorktree}
+      onOpenSession={handleOpenSession}
+      onOpenDev={handleOpenDev}
+      onNewWorktree={setCreatingWorktree}
+      onAddProject={() => setAddingProject(true)}
+      onReconnect={() => {
+        events.reconnect();
+        refresh();
+      }}
+    />
+  );
+
+  const worktreeForm = creatingWorktree ? (
+    <div className="popover-host">
+      <NewWorktreeForm
+        project={creatingWorktree}
+        creating={creating}
+        onSubmit={(branch, base) => handleCreateWorktree(creatingWorktree, branch, base)}
+        onCancel={() => setCreatingWorktree(null)}
+      />
+    </div>
+  ) : null;
+
+  if (showPhonePane) {
+    return (
+      <div className="shell">
+        <div className="phone-pane">
+          <header className="phone-pane-bar">
+            <button
+              className="quiet-button"
+              aria-label="Back to list"
+              onClick={() => setPhoneView('list')}
+            >
+              ‹ Back
+            </button>
+            <span className="pane-title">{activePane.title}</span>
+          </header>
+          {banner}
+          {errorStrip}
+          <PaneGrid
+            panes={[activePane]}
+            endable={endable}
+            onClose={close}
+            onEndSession={handleEndSession}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="shell" data-mobile-view={mobileView}>
-      <div className="mobile-bar">
-        <span className="brand">depot</span>
-        {mobileView === 'panes' ? (
-          <button
-            className="mobile-nav"
-            onClick={() => {
-              setMainSurface(selected ? 'worktree' : 'dashboard');
-              setMobileView(selected ? 'worktree' : 'tree');
-            }}
-          >
-            ‹ {selected ? 'worktree' : 'tree'}
-          </button>
-        ) : mobileView === 'worktree' ? (
-          <div className="mobile-actions">
-            <button
-              className="mobile-nav"
-              onClick={() => {
-                setSelected(null);
-                setMainSurface('dashboard');
-                setMobileView('tree');
-              }}
-            >
-              ‹ dashboard
-            </button>
-            <button className="mobile-nav" onClick={() => setMobileView('navigator')}>
-              sessions
-            </button>
-          </div>
-        ) : mobileView === 'navigator' ? (
-          <button className="mobile-nav" onClick={() => setMobileView('tree')}>
-            ‹ dashboard
-          </button>
-        ) : panes.length > 0 ? (
-          <div className="mobile-actions">
-            <button className="mobile-nav" onClick={() => setMobileView('navigator')}>
-              tree
-            </button>
-            <button className="mobile-nav" onClick={() => setMobileView('panes')}>
-              panes ({panes.length}) ›
-            </button>
-          </div>
-        ) : (
-          <button className="mobile-nav" onClick={() => setMobileView('navigator')}>
-            tree
-          </button>
-        )}
-      </div>
-      {updateReady ? (
-        <div className="update-banner" role="status">
-          <span>A newer Depot build is ready.</span>
-          <button onClick={() => window.location.reload()}>Reload Depot</button>
-        </div>
-      ) : null}
-      <aside className="sidebar">
-        <div className="sidebar-heading">
-          <h1 className="brand">depot</h1>
-          <button
-            className="refresh-tree"
-            title="Refresh tree"
-            aria-label="Refresh tree"
-            onClick={refresh}
-          >
-            ↻
-          </button>
-          <button className="add-project" onClick={() => setAddingProject(true)}>
-            Add project
-          </button>
-        </div>
-        {events.status === 'offline' ? (
-          <div className="events-offline" role="status">
-            <span>Live updates disconnected — the tree may be stale.</span>
-            <button
-              onClick={() => {
-                events.reconnect();
-                refresh();
-              }}
-            >
-              Reconnect
-            </button>
-          </div>
-        ) : null}
-        {error ? <p className="error">{error}</p> : null}
-        {addingProject ? (
-          <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
-        ) : null}
-        {tree ? (
-          <Tree
-            tree={tree}
-            openSessions={openSessions}
-            onToggle={toggleTerminal}
-            onLaunch={handleLaunch}
-            onCloseSession={handleCloseSession}
-            onSelectWorktree={handleSelectWorktree}
-            onCreateWorktree={handleCreateWorktree}
-            onTrash={handleTrash}
-            onStartDev={handleStartDev}
-            onStopDev={handleStopDev}
-            onOpenDiff={openDiff}
-            onOpenMarkdown={openMarkdown}
+    <div className="shell">
+      {phone ? null : rail}
+      <div className="stage">
+        {banner}
+        {contextBar}
+        {errorStrip}
+        {phone ? (
+          rail
+        ) : displayPanes.length > 0 ? (
+          <PaneGrid
+            panes={displayPanes}
+            endable={endable}
+            onClose={close}
+            onEndSession={handleEndSession}
           />
         ) : (
-          <p className="loading">loading…</p>
-        )}
-      </aside>
-      <div className="content-stage">
-        <nav className="cockpit-nav" aria-label="View switcher">
-          <button
-            className={activeSurface === 'dashboard' ? 'active' : ''}
-            aria-label="Show dashboard"
-            aria-pressed={activeSurface === 'dashboard'}
-            onClick={() => {
-              setMainSurface('dashboard');
-              setMobileView('tree');
-            }}
-          >
-            Dashboard
-          </button>
-          {selected ? (
-            <button
-              className={activeSurface === 'worktree' ? 'active' : ''}
-              aria-label={`Show worktree ${selected.worktree}`}
-              aria-pressed={activeSurface === 'worktree'}
-              onClick={() => {
-                setMainSurface('worktree');
-                setMobileView('worktree');
-              }}
-            >
-              {selected.worktree}
-            </button>
-          ) : null}
-          {panes.length > 0 ? (
-            <button
-              className={activeSurface === 'panes' ? 'active' : ''}
-              aria-label={`Show ${panes.length} open ${panes.length === 1 ? 'pane' : 'panes'}`}
-              aria-pressed={activeSurface === 'panes'}
-              onClick={() => {
-                setMainSurface('panes');
-                setMobileView('panes');
-              }}
-            >
-              Panes <span>{panes.length}</span>
-            </button>
-          ) : null}
-        </nav>
-        {activeSurface === 'panes' ? (
-          <PaneGrid panes={panes} onClose={close} />
-        ) : activeSurface === 'worktree' && selected && selectedNode ? (
-          <WorktreeOverview
-            project={selected.project}
+          <EmptyStage
+            project={selected?.project ?? null}
             worktree={selectedNode}
-            tree={tree ?? { projects: [], unassigned_sessions: [], launchers: [] }}
-            openSessions={openSessions}
-            onOpenSession={openTerminal}
-            onLaunch={(launcher) => handleLaunch(selected.project, selected.worktree, launcher)}
-            onStartDev={() => handleStartDev(selected.project, selected.worktree)}
-            onStopDev={() => handleStopDev(selected.project, selected.worktree)}
-            onTrash={() => handleTrash(selected.project, selected.worktree)}
-            onOpenDiff={() => openDiff(selected.project, selected.worktree)}
-            onOpenMarkdown={() => openMarkdown(selected.project, selected.worktree)}
+            launchers={tree?.launchers ?? []}
+            onLaunch={(launcher) =>
+              selected && handleLaunch(selected.project, selected.worktree, launcher)
+            }
           />
-        ) : tree ? (
-          <Dashboard
-            tree={tree}
-            onSelectWorktree={handleSelectWorktree}
-            onAddProject={() => {
-              setAddingProject(true);
-              setMobileView('navigator');
-            }}
-          />
-        ) : (
-          <main className="dashboard loading">Loading Depot…</main>
         )}
       </div>
+      {addingProject ? (
+        <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
+      ) : null}
+      {worktreeForm}
     </div>
   );
 }
