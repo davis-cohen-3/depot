@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from depot.config import DEFAULT_CONFIG_PATH
 from depot.daemon.env import REMOTE_GATEWAY_PORT, resolve_env
-from depot.doctor import DoctorReport, inspect_installation
+from depot.doctor import DoctorReport, gateway_identity, inspect_installation
 from depot.install import InstallResult, install_launch_agent
 from depot.project_registry import (
     AddProjectInput,
@@ -79,7 +79,15 @@ def run(
     if args.surface == "doctor":
         env = resolve_env(environ)
         gateway_port = REMOTE_GATEWAY_PORT if env.name == "prod" else None
-        report = inspector(args.config, port=env.port, gateway_port=gateway_port)
+        home = Path(environ.get("HOME") or Path.home()).expanduser()
+        ts_host, ts_owner_login = gateway_identity(environ, home)
+        report = inspector(
+            args.config,
+            port=env.port,
+            gateway_port=gateway_port,
+            ts_host=ts_host,
+            ts_owner_login=ts_owner_login,
+        )
         data = {
             "config_path": report.config_path,
             "config_exists": report.config_exists,

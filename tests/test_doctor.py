@@ -21,7 +21,7 @@ def test_doctor_cli_reports_projects_and_launchers_without_provider_probing(tmp_
     config.write_text("launchers:\n  shell:\n    launch: zsh\n    kind: terminal\nprojects: {}\n")
     stdout = io.StringIO()
 
-    def inspector(config_path, *, port, gateway_port=None):
+    def inspector(config_path, *, port, gateway_port=None, ts_host=None, ts_owner_login=None):
         return inspect_installation(
             config_path,
             port=port,
@@ -268,7 +268,7 @@ def test_doctor_cli_exits_nonzero_and_prints_faults(tmp_path: Path) -> None:
     config.write_text("profiles:\n  claude:\n    launch: claude {prompt}\nprojects: {}\n")
     stdout = io.StringIO()
 
-    def inspector(config_path, *, port, gateway_port=None):
+    def inspector(config_path, *, port, gateway_port=None, ts_host=None, ts_owner_login=None):
         return inspect_installation(
             config_path, port=port, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
         )
@@ -293,7 +293,7 @@ def test_doctor_cli_json_carries_faults_warnings_and_gateway(tmp_path: Path) -> 
     config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
     stdout = io.StringIO()
 
-    def inspector(config_path, *, port, gateway_port=None):
+    def inspector(config_path, *, port, gateway_port=None, ts_host=None, ts_owner_login=None):
         return inspect_installation(
             config_path,
             port=port,
@@ -324,7 +324,7 @@ def test_doctor_cli_probes_gateway_only_for_prod(tmp_path: Path) -> None:
     config.write_text("launchers:\n  shell:\n    launch: zsh\nprojects: {}\n")
     seen: list[int | None] = []
 
-    def inspector(config_path, *, port, gateway_port=None):
+    def inspector(config_path, *, port, gateway_port=None, ts_host=None, ts_owner_login=None):
         seen.append(gateway_port)
         return inspect_installation(
             config_path, port=port, tailscale=HEALTHY_TAILSCALE, daemon=HEALTHY_DAEMON, which=_which
@@ -341,3 +341,78 @@ def test_doctor_cli_probes_gateway_only_for_prod(tmp_path: Path) -> None:
         )
 
     assert seen == [33767, None]
+
+
+class _Response:
+    def __init__(self, payload: dict) -> None:
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def read(self):
+        return json.dumps(self._payload).encode()
+
+
+def test_gateway_probe_carries_the_identity_the_gateway_requires() -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def opener(request, **kwargs):
+        seen.append((request.full_url, dict(request.headers)))
+        return _Response({"status": "ok", "env": "prod", "tmux_alive": True})
+
+    diagnostic = inspect_daemon(
+        port=33767,
+        opener=opener,
+        headers={"Host": "mac.tail1234.ts.net", "tailscale-user-login": "owner@example.com"},
+    )
+
+    assert diagnostic.reachable is True
+    url, headers = seen[0]
+    assert url == "http://127.0.0.1:33767/api/health"
+    assert headers["Host"] == "mac.tail1234.ts.net"
+    assert headers["Tailscale-user-login"] == "owner@example.com"
+
+
+def test_a_rejecting_gateway_faults_on_identity_not_reachability(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\n    kind: terminal\nprojects: {}\n")
+    rejected = DaemonDiagnostic(
+        False, "http://127.0.0.1:33767", None, None, "HTTP Error 403: Forbidden"
+    )
+
+    report = inspect_installation(
+        config,
+        gateway_port=33767,
+        tailscale=HEALTHY_TAILSCALE,
+        daemon=HEALTHY_DAEMON,
+        gateway=rejected,
+        ts_host="mac.tail1234.ts.net",
+        ts_owner_login="owner@example.com",
+        which=_which,
+    )
+
+    (fault,) = report.faults
+    assert "rejected the configured owner identity" in fault
+    assert "owner@example.com" in fault
+    assert "unreachable" not in fault
+
+
+def test_an_unconfigured_gateway_warns_instead_of_faulting(tmp_path: Path) -> None:
+    config = tmp_path / "projects.yaml"
+    config.write_text("launchers:\n  shell:\n    launch: zsh\n    kind: terminal\nprojects: {}\n")
+
+    report = inspect_installation(
+        config,
+        gateway_port=33767,
+        tailscale=HEALTHY_TAILSCALE,
+        daemon=HEALTHY_DAEMON,
+        which=_which,
+    )
+
+    assert report.gateway is None
+    assert report.faults == ()
+    assert any("remote gateway not configured" in warning for warning in report.warnings)

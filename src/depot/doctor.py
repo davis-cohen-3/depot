@@ -8,7 +8,7 @@ import shlex
 import shutil
 import subprocess
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +22,7 @@ from depot.config import (
     load_projects,
     registry_lint,
 )
+from depot.install import read_launch_agent_environment
 
 
 @dataclass(frozen=True)
@@ -128,10 +129,16 @@ def inspect_daemon(
     *,
     port: int,
     opener: Callable[..., AbstractContextManager[Any]] = urllib.request.urlopen,
+    headers: Mapping[str, str] | None = None,
 ) -> DaemonDiagnostic:
     url = f"http://127.0.0.1:{port}"
+    # The gateway listener sits behind the identity and Origin/Host guards, so a bare GET is
+    # rejected by a *correctly* configured install. Probe it the way Tailscale Serve would.
+    target: str | urllib.request.Request = f"{url}/api/health"
+    if headers:
+        target = urllib.request.Request(f"{url}/api/health", headers=dict(headers))
     try:
-        with opener(f"{url}/api/health", timeout=2) as response:
+        with opener(target, timeout=2) as response:
             health = json.loads(response.read())
     except (OSError, ValueError) as error:
         return DaemonDiagnostic(False, url, None, None, str(error))
@@ -175,6 +182,22 @@ def _launcher_warnings(
     return warnings
 
 
+def gateway_identity(
+    environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> tuple[str | None, str | None]:
+    """`(DEPOT_TS_HOST, DEPOT_TS_OWNER_LOGIN)` from the process env, else the installed plist.
+
+    Doctor usually runs from a shell, not from launchd, so the values the daemon was started
+    with are only discoverable by reading back what `install`/`serve-setup` wrote.
+    """
+    environ = os.environ if environ is None else environ
+    installed = read_launch_agent_environment(home or Path.home())
+    return (
+        environ.get("DEPOT_TS_HOST") or installed.get("DEPOT_TS_HOST") or None,
+        environ.get("DEPOT_TS_OWNER_LOGIN") or installed.get("DEPOT_TS_OWNER_LOGIN") or None,
+    )
+
+
 def inspect_installation(
     config_path: Path,
     *,
@@ -183,6 +206,8 @@ def inspect_installation(
     tailscale: ToolDiagnostic | None = None,
     daemon: DaemonDiagnostic | None = None,
     gateway: DaemonDiagnostic | None = None,
+    ts_host: str | None = None,
+    ts_owner_login: str | None = None,
     which: Callable[[str], str | None] = shutil.which,
 ) -> DoctorReport:
     exists = config_path.is_file()
@@ -190,8 +215,12 @@ def inspect_installation(
     launchers = tuple(load_launchers(config_path).values()) if exists else ()
     tailscale = tailscale or inspect_tailscale()
     daemon = daemon or inspect_daemon(port=port)
-    if gateway is None and gateway_port is not None:
-        gateway = inspect_daemon(port=gateway_port)
+    configured = bool(ts_host and ts_owner_login)
+    if gateway is None and gateway_port is not None and configured:
+        gateway = inspect_daemon(
+            port=gateway_port,
+            headers={"Host": str(ts_host), "tailscale-user-login": str(ts_owner_login)},
+        )
 
     faults: list[str] = []
     warnings: list[str] = []
@@ -204,9 +233,17 @@ def inspect_installation(
         )
     if not daemon.reachable:
         faults.append(f"daemon unreachable at {daemon.url}: {daemon.error or 'not ready'}")
-    if gateway is not None and not gateway.reachable:
+    if gateway_port is not None and not configured:
+        warnings.append("remote gateway not configured — run make serve-setup")
+    elif gateway is not None and not gateway.reachable:
+        # A 403 from a listener that answered is the identity guard, not an unreachable host;
+        # calling that "unreachable" is what made a correct install report failure.
         faults.append(
-            f"remote gateway unreachable at {gateway.url}: {gateway.error or 'not ready'}"
+            f"remote gateway rejected the configured owner identity "
+            f"(DEPOT_TS_OWNER_LOGIN={ts_owner_login}) at {gateway.url}: "
+            f"{gateway.error or 'not ready'}"
+            if "403" in (gateway.error or "")
+            else f"remote gateway unreachable at {gateway.url}: {gateway.error or 'not ready'}"
         )
     if tailscale.funnel:
         faults.append("Tailscale Funnel is enabled — Depot forbids Funnel (tailnet-only)")
