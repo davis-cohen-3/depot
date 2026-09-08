@@ -61,6 +61,7 @@ test('worktree creation and trash use canonical routes', async () => {
   vi.stubGlobal('fetch', fetch);
 
   await createWorktree('depot', 'feat/thing', 'main');
+  await createWorktree('depot', 'feat/other', '  ');
   await trashWorktree('depot', 'thing');
   await trashWorktree('depot', 'thing', true);
 
@@ -69,13 +70,18 @@ test('worktree creation and trash use canonical routes', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project: 'depot', branch: 'feat/thing', base: 'main' }),
   });
-  expect(fetch).toHaveBeenNthCalledWith(2, '/api/worktrees/depot/thing/trash', {
+  expect(fetch).toHaveBeenNthCalledWith(2, '/api/worktrees', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: 'depot', branch: 'feat/other' }),
+  });
+  expect(fetch).toHaveBeenNthCalledWith(3, '/api/worktrees/depot/thing/trash', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ confirmed: true, allow_dirty: false }),
   });
   // the allow-dirty retry must reach the wire, not just the mock seam
-  expect(fetch).toHaveBeenNthCalledWith(3, '/api/worktrees/depot/thing/trash', {
+  expect(fetch).toHaveBeenNthCalledWith(4, '/api/worktrees/depot/thing/trash', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ confirmed: true, allow_dirty: true }),

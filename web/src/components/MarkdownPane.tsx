@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { fetchFile, type Artifact } from '../api.ts';
 import { renderMarkdown } from '../markdown.ts';
+import { CloseIcon } from './PaneIcons.tsx';
 
 interface MarkdownPaneProps {
   paneId: string;
@@ -36,11 +37,12 @@ export function MarkdownPane({ paneId, project, worktree, title, onClose }: Mark
   );
 
   return (
-    <section className="pane md-pane">
+    <section className="pane">
       <header className="pane-header">
         <span className="pane-title">{loaded ? `${title}: ${loaded}` : title}</span>
-        <button className="pane-close" onClick={() => onClose(paneId)} title="close pane">
-          ×
+        <span className="spacer" />
+        <button className="pane-icon" aria-label={`Close ${title}`} onClick={() => onClose(paneId)}>
+          <CloseIcon />
         </button>
       </header>
       <form

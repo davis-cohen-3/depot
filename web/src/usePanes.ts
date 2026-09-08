@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 export type PaneKind = 'terminal' | 'diff' | 'markdown';
 
 // Terminals are an xterm-over-WS pane; diff/markdown are HTTP-fetched rendered content. A pane's
-// `id` is its identity for toggle/close — for terminals it is the tmux session; for diff/markdown
+// `id` is its identity for open/close — for terminals it is the tmux session; for diff/markdown
 // it is `kind:project/worktree`.
 export type Pane =
   | { kind: 'terminal'; id: string; title: string; session: string }
@@ -44,29 +44,10 @@ export function restorePanes(
 export function usePanes() {
   const [panes, setPanes] = useState<Pane[]>([]);
 
-  const toggle = useCallback((pane: Pane) => {
-    setPanes((current) =>
-      current.some((existing) => existing.id === pane.id)
-        ? current.filter((existing) => existing.id !== pane.id)
-        : current.length >= 3
-          ? current
-          : [...current, pane],
-    );
-  }, []);
-
-  // Open-if-absent — unlike toggle, never removes. A deep link must surface a session without
-  // closing one that happens to be open already.
+  // Always admits, evicting the oldest pane when the deck is full, and never removes: a row click
+  // shows its session rather than toggling it away, and a followed deep link must not be silently
+  // dropped by a restored full layout.
   const open = useCallback((pane: Pane) => {
-    setPanes((current) =>
-      current.some((existing) => existing.id === pane.id) || current.length >= 3
-        ? current
-        : [...current, pane],
-    );
-  }, []);
-
-  // Explicit-intent open: always admits, evicting the oldest pane when the deck is full. Used
-  // for a followed deep link, which must not be silently dropped by a restored full layout.
-  const openEvicting = useCallback((pane: Pane) => {
     setPanes((current) => {
       if (current.some((existing) => existing.id === pane.id)) return current;
       return [...(current.length >= 3 ? current.slice(1) : current), pane];
@@ -81,5 +62,5 @@ export function usePanes() {
     setPanes(next.slice(0, 3));
   }, []);
 
-  return { panes, toggle, open, openEvicting, close, replace };
+  return { panes, open, close, replace };
 }
