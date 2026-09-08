@@ -170,6 +170,30 @@ resolved conclusion of these entries and is not restated here. Not read by the b
     data (two worktrees at 0.1d and 25.9d, then nothing until 37.1d), so the boundary falls in
     open space rather than splitting a cluster. 21 of 27 worktrees fall outside it today.
 
+## Build thread (2026-09-08, sub-spec 01)
+
+34. DECISION (Davis) — **a Start dev that lands after the rail moved on follows its worktree**,
+    exactly like a launch. Found in review: `openDev`'s `.then` opened the dev pane on whatever
+    deck was current, so Start dev on A followed by a click on B landed A's dev pane on B's stage
+    under a bar reading B — the disagreement 16 closes. Rejected: dropping the late pane and
+    staying on B (keeps the selection-changer list literal, but hides what the user asked for).
+    The window is one HTTP round trip; the daemon returns right after `tmux new-session`.
+35. DECISION (Davis) — **a restored deck is trimmed to the stored selection's panes.** Storage
+    written by the pre-01 build after the repro sequence in 11 pairs selection A with B's panes;
+    restored as-is it re-created the bug on the first load after deploy, and re-selecting A was
+    a no-op by rule. Chosen over clearing the selection instead (keeps every terminal, but needs
+    a second writer of selection outside the helper) and over leaving restore untouched (accepts
+    the mismatch once). With no stored selection there is no bar to disagree with, so the deck
+    is kept.
+36. DECISION (build, not grilled) — **the rule applies on the phone too.** Every phone flow
+    shares the desktop handlers, and only the active pane mounts there, so replacing the deck
+    changes nothing visible or connected; what changes is the persisted deck, plus one edge: a
+    worktree creation that resolves while a session is full-screen drops the phone to the list,
+    because the created worktree has no sessions yet. Exempting the phone was rejected because
+    `useIsPhone` is a live 720px media query: a phone rotated to landscape renders the desktop
+    stage from the same deck, and an exempt deck would bring the bar/stage mismatch back there.
+    Revisit if the create edge proves annoying in use.
+
 ## Goal (agreed)
 Sitting down at the desktop shows the handful of worktrees actually being worked on, and gets
 into one in a keystroke or two — instead of a scrolling wall of mostly-dead, half-truncated rows.

@@ -13,10 +13,12 @@ import {
   type SessionNode,
   type TrashConflict,
   type Tree as TreeData,
+  type WorktreeNode,
 } from './api.ts';
 import { sessionIdFromPath } from './deeplink.ts';
 import {
   allSessions,
+  byAge,
   findWorktree,
   paneTitle,
   sessionLabels,
@@ -53,6 +55,33 @@ function readSelection(): Selection | null {
   }
 }
 
+function sameSelection(a: Selection | null, b: Selection | null): boolean {
+  return a?.project === b?.project && a?.worktree === b?.worktree;
+}
+
+function terminalPane(session: string, title: string): Pane {
+  return { kind: 'terminal', id: session, title, session };
+}
+
+// What a freshly selected worktree puts on the stage: its live sessions, newest first, led by
+// `pin` — the pane the user explicitly asked for, which must not be the one squeezed out when the
+// worktree has more sessions than slots. The cap itself is applied by `replace`, not here.
+function worktreeDeck(node: WorktreeNode | null, pin?: Pane): Pane[] {
+  const lead = pin ? [pin] : [];
+  if (!node) return lead;
+  const labels = sessionLabels(node.sessions);
+  const sessions = node.sessions
+    .filter((session) => session.live && session.tmux_session !== pin?.id)
+    .sort((a, b) => byAge(b, a))
+    .map((session) =>
+      terminalPane(
+        session.tmux_session,
+        paneTitle('terminal', labels.get(session.id) ?? session.launcher, node.name),
+      ),
+    );
+  return [...lead, ...sessions];
+}
+
 export function App() {
   const [tree, setTree] = useState<TreeData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,9 +104,13 @@ export function App() {
     isDepotUpdateReady,
   );
 
+  // Mirrored so a handler that settles late — a launch that lands after the rail moved on — builds
+  // the deck from the tree as it is then, not as it was when it was clicked.
+  const treeRef = useRef<TreeData | null>(null);
   const refresh = useCallback(() => {
     fetchTree()
       .then((data) => {
+        treeRef.current = data;
         setTree(data);
         setError(null);
       })
@@ -97,6 +130,8 @@ export function App() {
     },
     [open],
   );
+
+  const selectedRef = useRef(selected);
 
   // Restore the persisted layout against the first live tree: a pane whose session has died must
   // never reconnect to a socket that is gone.
@@ -125,7 +160,22 @@ export function App() {
       liveSessions,
       liveWorktrees,
     );
-    if (restored.length > 0) replace(restored);
+    // Storage written before selection owned the stage (or by another tab) can pair a selection
+    // with another worktree's panes; those are dropped so the bar and the stage agree from the
+    // first paint. With no selection there is no bar to disagree with, and the deck is kept.
+    const owner = selectedRef.current
+      ? findWorktree(tree, selectedRef.current.project, selectedRef.current.worktree)
+      : null;
+    const ownedSessions = new Set(owner?.sessions.map((session) => session.tmux_session));
+    if (owner?.dev_app) ownedSessions.add(owner.dev_app.session);
+    const kept = owner
+      ? restored.filter((pane) =>
+          pane.kind === 'terminal'
+            ? ownedSessions.has(pane.session)
+            : sameSelection(selectedRef.current, pane),
+        )
+      : restored;
+    if (kept.length > 0) replace(kept);
   }, [replace, tree]);
 
   useEffect(() => {
@@ -222,54 +272,79 @@ export function App() {
     if (previous.has(active.session) && !sessionIndex.has(active.session)) setPhoneView('list');
   }, [activePaneId, panes, sessionIndex]);
 
-  const openTerminal = useCallback(
-    (session: string, title: string) => openPane({ kind: 'terminal', id: session, title, session }),
-    [openPane],
+  // The stage belongs to the selected worktree, so every change of selection goes through here and
+  // this is the one place the deck is replaced: a different worktree closes every open pane and
+  // opens that worktree's sessions; the same worktree leaves the deck alone. The selection is
+  // mirrored in a ref for the same reason as the tree: a launch or trash that lands after the rail
+  // moved on must compare against the selection as it is now.
+  const selectWorktree = useCallback(
+    (next: Selection | null, pin?: Pane) => {
+      setMenu(null);
+      if (next && sameSelection(selectedRef.current, next)) return;
+      selectedRef.current = next;
+      setSelected(next);
+      const node = next ? findWorktree(treeRef.current, next.project, next.worktree) : null;
+      replace(worktreeDeck(node, pin));
+    },
+    [replace],
   );
 
-  const handleSelectWorktree = useCallback((project: string, worktree: string) => {
-    setSelected({ project, worktree });
-    setMenu(null);
-  }, []);
+  const handleSelectWorktree = useCallback(
+    (project: string, worktree: string) => selectWorktree({ project, worktree }),
+    [selectWorktree],
+  );
 
   // The phone's card header selects and opens the sheet in one tap; the desktop keeps them apart.
-  const handleOpenActions = useCallback((project: string, worktree: string) => {
-    setSelected({ project, worktree });
-    setSheet({ project, worktree });
-  }, []);
+  const handleOpenActions = useCallback(
+    (project: string, worktree: string) => {
+      selectWorktree({ project, worktree });
+      setSheet({ project, worktree });
+    },
+    [selectWorktree],
+  );
 
   const handleOpenSession = useCallback(
     (session: SessionNode, label: string) => {
-      if (session.project && session.worktree) {
-        setSelected({ project: session.project, worktree: session.worktree });
-        openTerminal(session.tmux_session, paneTitle('terminal', label, session.worktree));
-      } else {
-        openTerminal(session.tmux_session, unassignedLabel(session));
-      }
+      const assigned =
+        session.project && session.worktree
+          ? { project: session.project, worktree: session.worktree }
+          : null;
+      const pane = terminalPane(
+        session.tmux_session,
+        assigned ? paneTitle('terminal', label, session.worktree) : unassignedLabel(session),
+      );
+      selectWorktree(assigned, pane);
+      openPane(pane);
     },
-    [openTerminal],
+    [openPane, selectWorktree],
   );
 
   const handleOpenDev = useCallback(
     (project: string, worktree: string) => {
       const node = findWorktree(tree, project, worktree);
       if (!node?.dev_app) return;
-      setSelected({ project, worktree });
-      openTerminal(node.dev_app.session, paneTitle('dev', '', worktree));
+      const pane = terminalPane(node.dev_app.session, paneTitle('dev', '', worktree));
+      selectWorktree({ project, worktree }, pane);
+      openPane(pane);
     },
-    [openTerminal, tree],
+    [openPane, selectWorktree, tree],
   );
 
   const handleLaunch = useCallback(
     (project: string, worktree: string, launcher: string) => {
       launchSession(project, worktree, launcher)
         .then((session) => {
-          openTerminal(session.tmux_session, paneTitle('terminal', launcher, worktree));
+          const pane = terminalPane(
+            session.tmux_session,
+            paneTitle('terminal', launcher, worktree),
+          );
+          selectWorktree({ project, worktree }, pane);
+          openPane(pane);
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)));
     },
-    [openTerminal, refresh],
+    [openPane, refresh, selectWorktree],
   );
 
   const openDiff = useCallback(
@@ -344,13 +419,13 @@ export function App() {
         .then((created) => {
           setCreatingWorktree(null);
           setSheet(null);
-          setSelected({ project, worktree: created.name });
+          selectWorktree({ project, worktree: created.name });
           refresh();
         })
         .catch((cause: unknown) => setError(String(cause)))
         .finally(() => setCreating(false));
     },
-    [refresh],
+    [refresh, selectWorktree],
   );
 
   const handleAddProject = useCallback(
@@ -368,10 +443,12 @@ export function App() {
   const openDev = useCallback(
     (project: string, worktree: string) =>
       startDevApp(project, worktree).then((dev) => {
-        openTerminal(dev.session, paneTitle('dev', '', worktree));
+        const pane = terminalPane(dev.session, paneTitle('dev', '', worktree));
+        selectWorktree({ project, worktree }, pane);
+        openPane(pane);
         refresh();
       }),
-    [openTerminal, refresh],
+    [openPane, refresh, selectWorktree],
   );
 
   const handleStartDev = useCallback(
@@ -406,17 +483,8 @@ export function App() {
   const handleTrash = useCallback(
     (project: string, worktree: string) => {
       if (!window.confirm(`Trash worktree "${worktree}"? This removes the Git checkout.`)) return;
-      const node = findWorktree(tree, project, worktree);
-      const sessions = node?.sessions.map((session) => session.tmux_session) ?? [];
-      if (node?.dev_app) sessions.push(node.dev_app.session);
       const onTrashed = () => {
-        sessions.forEach(close);
-        close(`diff:${project}/${worktree}`);
-        close(`file:${project}/${worktree}`);
-        setSelected((current) =>
-          current?.project === project && current.worktree === worktree ? null : current,
-        );
-        setMenu(null);
+        if (sameSelection(selectedRef.current, { project, worktree })) selectWorktree(null);
         refresh();
       };
       const conflictMessage = (cause: unknown) => {
@@ -446,7 +514,7 @@ export function App() {
           }
         });
     },
-    [close, refresh, tree],
+    [refresh, selectWorktree],
   );
 
   const selectedNode = selected ? findWorktree(tree, selected.project, selected.worktree) : null;

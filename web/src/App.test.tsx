@@ -175,6 +175,36 @@ async function renderApp() {
   await screen.findByLabelText('Select worktree main');
 }
 
+// the title span of every terminal pane on the stage, in deck order
+const stageTitles = () =>
+  screen.getAllByTestId('terminal-pane').map((pane) => pane.firstElementChild?.textContent);
+
+// the worktree each pane on the stage names in its title, terminal and content panes alike
+const stageWorktrees = () =>
+  [...document.querySelectorAll('[data-testid$="-pane"]')].map((pane) =>
+    (pane.firstChild?.textContent ?? '').split(' · ').pop(),
+  );
+
+// four sessions listed out of order on purpose: the daemon does not sort them, the client must
+const busy = worktree({
+  name: 'busy',
+  sessions: (
+    [
+      ['z', '15:00'],
+      ['x', '09:00'],
+      ['w', '18:00'],
+      ['y', '12:00'],
+    ] as const
+  ).map(([id, time]) =>
+    session({
+      id,
+      worktree: 'busy',
+      tmux_session: `tmux-${id}`,
+      created_at: `2026-08-03T${time}:00Z`,
+    }),
+  ),
+});
+
 test('the rail lists worktrees and their sessions; the empty stage waits for a selection', async () => {
   await renderApp();
   expect(screen.getByLabelText('Select worktree side')).toBeTruthy();
@@ -182,24 +212,36 @@ test('the rail lists worktrees and their sessions; the empty stage waits for a s
   expect(screen.getByText('Select a worktree')).toBeTruthy();
 });
 
-test('selecting a worktree shows its context bar and launcher buttons', async () => {
+test('selecting a worktree with no sessions clears the stage to its launch buttons', async () => {
+  mocks.launchSession.mockResolvedValue(
+    session({ id: 'session-2', worktree: 'side', tmux_session: 'tmux-new', launcher: 'shell' }),
+  );
   await renderApp();
-  fireEvent.click(screen.getByLabelText('Select worktree main'));
-  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(screen.getByLabelText('depot / side')).toBeTruthy();
   expect(screen.getByText('Launch a session')).toBeTruthy();
-  expect(screen.getByLabelText('Launch codex')).toBeTruthy();
-  expect(screen.getByLabelText('Launch shell')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Launch shell'));
+  expect(mocks.launchSession).toHaveBeenCalledWith('depot', 'side', 'shell');
 });
 
-test('launching sends only project, worktree and launcher, and opens the pane', async () => {
+test('launching sends only project, worktree and launcher, and adds the pane to the deck', async () => {
   mocks.launchSession.mockResolvedValue(session({ id: 'session-2', tmux_session: 'tmux-new' }));
   await renderApp();
   fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(stageTitles()).toEqual(['codex · main']);
+
+  fireEvent.click(screen.getByLabelText('Launch'));
   fireEvent.click(screen.getByLabelText('Launch codex'));
 
-  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('tmux-new')).toBeTruthy());
   expect(mocks.launchSession).toHaveBeenCalledWith('depot', 'main', 'codex');
-  expect(screen.getByText('tmux-new')).toBeTruthy();
+  expect(stageTitles()).toEqual(['codex · main', 'codex · main']);
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
 });
 
 test('a session row click shows its session and selects the worktree', async () => {
@@ -217,6 +259,73 @@ test('clicking an open session row never closes it', async () => {
   expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
 });
 
+test('selecting another worktree replaces the stage with its sessions, newest first', async () => {
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  expect(stageTitles()).toEqual(['codex · main']);
+
+  fireEvent.click(screen.getByLabelText('Select worktree busy'));
+
+  expect(screen.getByLabelText('depot / busy')).toBeTruthy();
+  expect(stageTitles()).toEqual(['codex 4 · busy', 'codex 3 · busy', 'codex 2 · busy']);
+});
+
+test('re-selecting the selected worktree leaves the deck alone', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByText('Diff'));
+  expect(screen.getByTestId('diff-pane')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+
+  expect(stageTitles()).toEqual(['codex · main']);
+  expect(screen.getByTestId('diff-pane')).toBeTruthy();
+});
+
+test('the context bar and every pane on the stage name the same worktree', async () => {
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByText('Diff'));
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(stageWorktrees()).toEqual(['main', 'main']);
+
+  fireEvent.click(screen.getByLabelText('Select worktree busy'));
+  expect(screen.getByLabelText('depot / busy')).toBeTruthy();
+  expect(stageWorktrees()).toEqual(['busy', 'busy', 'busy']);
+
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(stageWorktrees()).toEqual(['main']);
+});
+
+test('a session row click in another worktree keeps that session among its newest', async () => {
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+
+  fireEvent.click(screen.getByLabelText('Open session codex 1 in busy'));
+
+  expect(screen.getByLabelText('depot / busy')).toBeTruthy();
+  expect(stageTitles()).toEqual(['codex 1 · busy', 'codex 4 · busy', 'codex 3 · busy']);
+});
+
+test('a second unassigned session shows only its own pane', async () => {
+  mocks.fetchTree.mockResolvedValue({
+    ...clone(),
+    unassigned_sessions: ['u1', 'u2'].map((id) =>
+      session({ id, project: '', worktree: '', tmux_session: `tmux-${id}`, launcher: 'shell' }),
+    ),
+  });
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session shell · tmux-u1'));
+
+  fireEvent.click(screen.getByLabelText('Open session shell · tmux-u2'));
+
+  expect(stageTitles()).toEqual(['shell · tmux-u2']);
+});
+
 test('a fourth pane evicts the oldest of three', async () => {
   mocks.fetchTree.mockResolvedValue(
     treeOf(
@@ -229,14 +338,41 @@ test('a fourth pane evicts the oldest of three', async () => {
     ),
   );
   await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(stageTitles()).toEqual(['codex 4 · main', 'codex 3 · main', 'codex 2 · main']);
 
-  for (const label of ['codex 1', 'codex 2', 'codex 3', 'codex 4']) {
-    fireEvent.click(screen.getByLabelText(`Open session ${label} in main`));
-  }
-  const titles = screen.getAllByTestId('terminal-pane').map((pane) => pane.textContent);
-  expect(titles).toHaveLength(3);
-  expect(titles[0]).toContain('codex 2 · main');
-  expect(titles[2]).toContain('codex 4 · main');
+  fireEvent.click(screen.getByLabelText('Open session codex 1 in main'));
+
+  expect(stageTitles()).toEqual(['codex 3 · main', 'codex 2 · main', 'codex 1 · main']);
+});
+
+test('the dev badge of another worktree switches to it and opens the dev pane', async () => {
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+  expect(screen.getByLabelText('depot / side')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(stageTitles()).toEqual(['dev · main', 'codex · main']);
+});
+
+test('an unassigned session clears the selection and shows only its pane', async () => {
+  mocks.fetchTree.mockResolvedValue({
+    ...clone(),
+    unassigned_sessions: [
+      session({ id: 'u', project: '', worktree: '', tmux_session: 'tmux-u', launcher: 'shell' }),
+    ],
+  });
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  expect(stageTitles()).toEqual(['codex · main']);
+
+  fireEvent.click(screen.getByLabelText('Open session shell · tmux-u'));
+
+  expect(screen.queryByLabelText(/^depot \//)).toBeNull();
+  expect(stageTitles()).toEqual(['shell · tmux-u']);
 });
 
 test('duplicate launchers are ordinalled in created_at order', async () => {
@@ -346,6 +482,7 @@ test('a new worktree is created with a base and becomes the selection', async ()
   });
   const created = treeOf(main, side, worktree({ name: 'thing' }));
   await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
   fireEvent.click(screen.getByLabelText('New worktree in depot'));
   fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/thing' } });
   fireEvent.change(screen.getByLabelText('base'), { target: { value: 'origin/dev' } });
@@ -354,6 +491,8 @@ test('a new worktree is created with a base and becomes the selection', async ()
 
   await waitFor(() => expect(screen.getByLabelText('depot / thing')).toBeTruthy());
   expect(mocks.createWorktree).toHaveBeenCalledWith('depot', 'feat/thing', 'origin/dev');
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(screen.getByText('Launch a session')).toBeTruthy();
 });
 
 test('a new worktree without a base leaves the base to the daemon', async () => {
@@ -391,13 +530,18 @@ test('trash confirms, closes the worktree panes, and clears the selection', asyn
 test('trash closes the worktree dev, diff and file panes too', async () => {
   mocks.trashWorktree.mockResolvedValue(undefined);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-  mocks.fetchTree.mockResolvedValue(devRunning());
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({ name: 'main', dev_app: { session: 'dev-main', state: 'live', port: 43005 } }),
+      side,
+    ),
+  );
 
   await renderApp();
   fireEvent.click(screen.getByLabelText('Open dev app in main'));
   fireEvent.click(screen.getByText('Diff'));
   fireEvent.click(screen.getByText('File'));
-  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+  expect(stageTitles()).toEqual(['dev · main']);
   expect(screen.getByTestId('diff-pane')).toBeTruthy();
   expect(screen.getByTestId('markdown-pane')).toBeTruthy();
 
@@ -477,14 +621,145 @@ test('a confirmation_required conflict surfaces without a second trash attempt',
   confirm.mockRestore();
 });
 
-test('a missing worktree disables every action but New worktree', async () => {
+test('a trash that resolves after the rail moved on leaves the new selection alone', async () => {
+  let finishTrash!: () => void;
+  mocks.trashWorktree.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finishTrash = resolve;
+    }),
+  );
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+  fireEvent.click(screen.getByLabelText('Select worktree busy'));
+  expect(stageWorktrees()).toEqual(['busy', 'busy', 'busy']);
+
+  mocks.fetchTree.mockResolvedValue(treeOf(busy));
+  await act(async () => {
+    finishTrash();
+  });
+
+  expect(screen.getByLabelText('depot / busy')).toBeTruthy();
+  expect(stageWorktrees()).toEqual(['busy', 'busy', 'busy']);
+  confirm.mockRestore();
+});
+
+test('a launch that lands after the rail moved on follows its own worktree', async () => {
+  let finishLaunch!: (launched: SessionNode) => void;
+  mocks.launchSession.mockReturnValue(
+    new Promise<SessionNode>((resolve) => {
+      finishLaunch = resolve;
+    }),
+  );
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('Launch'));
+  fireEvent.click(screen.getByLabelText('Launch shell'));
+  fireEvent.click(screen.getByLabelText('Select worktree busy'));
+  expect(stageWorktrees()).toEqual(['busy', 'busy', 'busy']);
+
+  await act(async () => {
+    finishLaunch(session({ id: 'session-2', tmux_session: 'tmux-new', launcher: 'shell' }));
+  });
+
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(stageTitles()).toEqual(['shell · main', 'codex · main']);
+});
+
+test('a Start dev that lands after the rail moved on follows its own worktree', async () => {
+  let finishStart!: (dev: { session: string; port: number; state: string }) => void;
+  mocks.startDevApp.mockReturnValue(
+    new Promise((resolve) => {
+      finishStart = resolve;
+    }),
+  );
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByText('Start dev'));
+  fireEvent.click(screen.getByLabelText('Select worktree busy'));
+  expect(stageWorktrees()).toEqual(['busy', 'busy', 'busy']);
+
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await act(async () => {
+    finishStart({ session: 'dev-main', port: 43005, state: 'live' });
+  });
+
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(stageTitles()).toEqual(['dev · main', 'codex · main']);
+});
+
+test('a launch that lands after a tree refresh builds the deck from the current tree', async () => {
+  let finishLaunch!: (launched: SessionNode) => void;
+  mocks.launchSession.mockReturnValue(
+    new Promise<SessionNode>((resolve) => {
+      finishLaunch = resolve;
+    }),
+  );
+  const early = session({ id: 'c1', tmux_session: 'tmux-c1', created_at: '2026-08-03T10:00:00Z' });
+  const late = session({ id: 'c2', tmux_session: 'tmux-c2', created_at: '2026-08-03T11:00:00Z' });
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(worktree({ name: 'main', sessions: [early, late] }), side),
+  );
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('Launch'));
+  fireEvent.click(screen.getByLabelText('Launch shell'));
+
+  // codex 2 ends elsewhere while the launch is pending, then the rail moves on
+  mocks.fetchTree.mockResolvedValue(treeOf(worktree({ name: 'main', sessions: [early] }), side));
+  await act(async () => {
+    eventsMock.fireTreeChanged?.();
+  });
+  await waitFor(() => expect(screen.queryByLabelText('Open session codex 2 in main')).toBeNull());
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+
+  await act(async () => {
+    finishLaunch(session({ id: 'session-2', tmux_session: 'tmux-new', launcher: 'shell' }));
+  });
+
+  expect(stageTitles()).toEqual(['shell · main', 'codex · main']);
+});
+
+test('a worktree whose sessions are all dead opens no panes', async () => {
   mocks.fetchTree.mockResolvedValue(
     treeOf(
-      worktree({ name: 'main', missing: true, path: null, branch: null, dirty: null, ahead: null }),
+      main,
+      worktree({
+        name: 'side',
+        sessions: [session({ id: 'gone', worktree: 'side', live: false, state: 'missing' })],
+      }),
     ),
   );
   await renderApp();
-  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(screen.getByText('Launch a session')).toBeTruthy();
+});
+
+test('a missing worktree disables every action but New worktree', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      main,
+      worktree({ name: 'side', missing: true, path: null, branch: null, dirty: null, ahead: null }),
+    ),
+  );
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'checkout missing' })).toBeTruthy();
   expect((screen.getByLabelText('Launch') as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByText('Diff') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByLabelText('More actions'));
@@ -498,6 +773,26 @@ test('a deep link opens its session and selects the worktree', async () => {
   expect(screen.getByText('codex · main')).toBeTruthy();
   expect(screen.getByText('depot / main')).toBeTruthy();
   expect(window.location.pathname).toBe('/');
+});
+
+test('a deep link into another worktree replaces the restored deck with that worktree', async () => {
+  window.localStorage.setItem(
+    'depot.selected.v1',
+    JSON.stringify({ project: 'depot', worktree: 'busy' }),
+  );
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'tmux-w', title: 'codex 4 · busy', session: 'tmux-w' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+  window.history.replaceState({}, '', '/session/session-1');
+
+  await renderApp();
+
+  await waitFor(() => expect(screen.getByLabelText('depot / main')).toBeTruthy());
+  expect(stageTitles()).toEqual(['codex · main']);
 });
 
 test('the selection round-trips through localStorage', async () => {
@@ -534,6 +829,77 @@ test('a stored pane whose session died is not restored', async () => {
   await renderApp();
   await waitFor(() => expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1));
   expect(screen.getByText('codex · main')).toBeTruthy();
+});
+
+test('a restored deck is trimmed to the panes of the stored selection', async () => {
+  window.localStorage.setItem(
+    'depot.selected.v1',
+    JSON.stringify({ project: 'depot', worktree: 'main' }),
+  );
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'tmux-w', title: 'codex 4 · busy', session: 'tmux-w' },
+      { kind: 'terminal', id: 'tmux-session-1', title: 'codex', session: 'tmux-session-1' },
+      {
+        kind: 'diff',
+        id: 'diff:depot/busy',
+        title: 'diff · busy',
+        project: 'depot',
+        worktree: 'busy',
+      },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+
+  await renderApp();
+
+  await waitFor(() => expect(stageTitles()).toEqual(['codex · main']));
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+  expect(screen.queryByTestId('diff-pane')).toBeNull();
+});
+
+test('a restored deck with no stored selection is kept as it was', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'tmux-w', title: 'codex 4 · busy', session: 'tmux-w' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(treeOf(main, busy));
+
+  await renderApp();
+
+  await waitFor(() => expect(stageTitles()).toEqual(['codex 4 · busy']));
+  expect(screen.queryByLabelText(/^depot \//)).toBeNull();
+});
+
+test('a restored deck survives re-selecting its worktree', async () => {
+  window.localStorage.setItem(
+    'depot.selected.v1',
+    JSON.stringify({ project: 'depot', worktree: 'main' }),
+  );
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'tmux-session-1', title: 'codex', session: 'tmux-session-1' },
+      {
+        kind: 'diff',
+        id: 'diff:depot/main',
+        title: 'diff · main',
+        project: 'depot',
+        worktree: 'main',
+      },
+    ]),
+  );
+  await renderApp();
+  await waitFor(() => expect(screen.getByTestId('diff-pane')).toBeTruthy());
+  expect(stageTitles()).toEqual(['codex · main']);
+
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+
+  expect(screen.getByTestId('diff-pane')).toBeTruthy();
+  expect(stageTitles()).toEqual(['codex · main']);
 });
 
 test('a stored dev pane is restored while its dev app is live', async () => {
@@ -748,6 +1114,24 @@ test('trash closes the sheet before it asks', async () => {
 
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main'));
+  confirm.mockRestore();
+});
+
+test('trash from the sheet clears the selection the sheet was opened for', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  await renderPhoneApp();
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  await waitFor(() =>
+    expect(window.localStorage.getItem('depot.selected.v1')).toBe(
+      JSON.stringify({ project: 'depot', worktree: 'main' }),
+    ),
+  );
+
+  mocks.fetchTree.mockResolvedValue(treeOf(side));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  await waitFor(() => expect(window.localStorage.getItem('depot.selected.v1')).toBe('null'));
   confirm.mockRestore();
 });
 

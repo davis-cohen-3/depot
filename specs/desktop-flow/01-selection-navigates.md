@@ -1,7 +1,7 @@
 <!-- Sub-spec of specs/desktop-flow/ (task 01). Shared context and the decision thread live in
      ./thoughts.md — link to it, don't restate. One build run executes this file. -->
 ---
-status: ready
+status: done
 tier: T2
 hotspots: []
 ---
@@ -70,6 +70,10 @@ session's worktree), `handleOpenDev` (dev badge), `handleLaunch` (after `launchS
 resolves), `handleCreateWorktree` (selects the created worktree), and `handleTrash` (clears
 selection when the trashed worktree was selected). Route all of them through **one** helper so
 the rule cannot be applied inconsistently — that helper is the single place panes are replaced.
+Added during the build (thoughts.md 34–36): `handleStartDev` (after `startDevApp` resolves — a
+dev start that lands after the rail moved on follows its worktree exactly like a launch) and the
+phone's `handleOpenActions` (card header), which had to go through the same helper or the
+selection the helper tracks would drift from the one on screen.
 
 ### Unassigned sessions
 `handleOpenSession`'s `else` branch (a session whose worktree is gone) must **clear the
@@ -88,6 +92,10 @@ The mount-time restore (`App.tsx`, `layoutHydrated`) runs before any selection c
 keep working unchanged: a restored deck is not "a selection change" and must not be wiped by
 this rule. Guard on the previous selection being defined, the same way the tree-drop effect
 added in the phone work guards on a previous tree.
+One addition (thoughts.md 35): storage written before selection owned the stage — or by another
+tab — can pair a stored selection with another worktree's panes; on restore those panes are
+dropped so the bar and the stage agree from the first paint. With no stored selection the deck
+is kept as it was.
 
 ### Error & edge handling
 - Selecting a **missing** worktree (`missing: true`, no sessions) clears the stage — same as any
@@ -177,3 +185,7 @@ sub-spec adds no destructive path, no network surface, and no terminal-I/O chang
 - Diff/file panes are not restored on selection (20).
 - An unassigned session clears the selection (21).
 - 01 ships on its own, ahead of 02 (32).
+- A Start dev that lands after the rail moved on follows its worktree, like a launch (34).
+- A restored deck is trimmed to the stored selection's panes; no selection keeps the deck (35).
+- The rule applies on the phone too, where it is invisible; a phone rotated past the 720px
+  breakpoint renders the desktop stage from the same deck, so the phone cannot be exempt (36).
