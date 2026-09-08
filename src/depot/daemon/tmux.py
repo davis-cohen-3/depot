@@ -69,7 +69,23 @@ def server_alive(socket: str) -> bool:
 def ensure_server(socket: str) -> None:
     # exit-empty off must ride the same client invocation: with the default (on),
     # a session-less server exits the moment start-server's client disconnects.
-    _run(socket, "start-server", ";", "set-option", "-s", "exit-empty", "off")
+    # remain-on-exit is a server-wide default rather than a per-session option because a
+    # command that dies within milliseconds destroys its session before any follow-up
+    # set-option can land; inherited at pane creation, the dead pane stays inspectable.
+    _run(
+        socket,
+        "start-server",
+        ";",
+        "set-option",
+        "-s",
+        "exit-empty",
+        "off",
+        ";",
+        "set-option",
+        "-g",
+        "remain-on-exit",
+        "on",
+    )
 
 
 def set_global_option(socket: str, option: str, value: str) -> None:

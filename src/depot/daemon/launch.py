@@ -46,6 +46,10 @@ def launch_session(
     )
     if not ok:
         return None, error or "tmux new-session failed"
+    # Belt to the global remain-on-exit brace: a session that is already gone must never be
+    # tagged and persisted, or the row lingers as an unexplained `missing` node in the tree.
+    if not tmux.has_session(socket, tmux_session):
+        return None, f"launcher {launcher.name!r} exited before it could be tagged"
     tmux.set_session_option(socket, tmux_session, tmux.SESSION_TAG, session_id)
     tmux.set_session_option(socket, tmux_session, tmux.KIND_TAG, launcher.kind)
     tmux.set_session_option(socket, tmux_session, "remain-on-exit", "on")

@@ -753,3 +753,32 @@ def test_project_add_conflicts_carry_the_declared_shape(fixture, tmp_path: Path)
         }
     }
     assert_declared(client, nested, "/api/projects", ProjectConflictBody)
+
+
+def test_launch_of_an_instantly_exiting_command_reports_exited_and_stays_attachable(
+    fixture,
+) -> None:
+    env, registry, _root = fixture
+    data = yaml.safe_load(registry.read_text())
+    data["launchers"]["bogus"] = {"launch": "definitely-not-a-command-xyz", "kind": "agent"}
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        response = client.post(
+            "/api/sessions",
+            json={"project": "depot", "worktree": "main", "launcher": "bogus"},
+            headers=HEADERS,
+        )
+
+        assert response.status_code == 201
+        session = response.json()
+        assert session["state"] == "exited"
+        assert session["live"] is True
+
+        worktree = client.get("/api/tree").json()["projects"][0]["worktrees"][0]
+        assert [item["state"] for item in worktree["sessions"]] == ["exited"]
+        assert worktree["missing"] is False
+
+        with client.websocket_connect(f"/ws/term/{session['tmux_session']}", headers=HEADERS) as ws:
+            assert ws.receive()

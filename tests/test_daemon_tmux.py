@@ -136,3 +136,18 @@ def test_dev_session_helpers_use_reserved_tagged_namespace(socket: str) -> None:
     assert tmux.dev_session_live(socket, "depot", "main") is False
     new(socket, "dev-depot--main")
     assert tmux.dev_session_live(socket, "depot", "main") is True
+
+
+def test_ensure_server_makes_remain_on_exit_the_global_default(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    new(socket, "instant", "sh -c 'exit 3'")
+
+    for _ in range(100):
+        state = tmux.pane_state(socket, "instant")
+        if state is not None and state.dead:
+            break
+        subprocess.run(["sleep", "0.02"])
+    assert tmux.has_session(socket, "instant") is True
+    dead = tmux.pane_state(socket, "instant")
+    assert dead is not None and dead.dead and dead.exit_status == 3

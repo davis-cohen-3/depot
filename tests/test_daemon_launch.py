@@ -136,3 +136,44 @@ def test_database_failure_kills_the_new_tmux_process(
     assert result is None
     assert error == "db"
     assert tmux.list_sessions(socket) == []
+
+
+def test_launcher_whose_command_dies_instantly_keeps_an_inspectable_dead_pane(
+    socket: str, tmp_path: Path
+) -> None:
+    store = Store(tmp_path / "depot.db")
+    preset = LaunchPreset("bogus", "definitely-not-a-command-xyz", kind="agent")
+
+    session = launch(store, socket, tmp_path, preset)
+
+    assert tmux.has_session(socket, session.tmux_session) is True
+    for _ in range(100):
+        state = tmux.pane_state(socket, session.tmux_session)
+        if state is not None and state.dead:
+            break
+        subprocess.run(["sleep", "0.02"])
+    pane = tmux.pane_state(socket, session.tmux_session)
+    assert pane is not None and pane.dead
+    assert store.open_sessions() == [session]
+
+
+def test_a_session_that_vanishes_before_tagging_stores_no_row(
+    socket: str, tmp_path: Path, monkeypatch
+) -> None:
+    store = Store(tmp_path / "depot.db")
+    monkeypatch.setattr(tmux, "has_session", lambda _socket, _name: False)
+
+    result, error = launch_session(
+        store,
+        socket,
+        project="depot",
+        worktree="main",
+        worktree_path=str(tmp_path),
+        depot_env="dev",
+        launcher=LaunchPreset("bogus", "definitely-not-a-command-xyz", kind="agent"),
+        now=NOW,
+    )
+
+    assert result is None
+    assert error == "launcher 'bogus' exited before it could be tagged"
+    assert store.all_sessions() == []
