@@ -10,13 +10,16 @@ question, so the bar is *survives-your-absence*. The lifecycle and Definition of
 by `specs/README.md` (the Ready checklist by the `write-plan` skill) — this rule fires the
 load-bearing reminders the moment a spec enters context:
 
-- **Starting work on this spec? Bind the worktree to it** — `make work SPEC=<this-spec-path>`
-  (writes the gitignored `.claude/active-spec`) so the `SessionStart` hook re-orients every later
-  session (local, resumed, post-compaction) without you re-supplying the path. The hook also
-  self-binds from the branch name if you don't; mechanism + fallback live in `specs/README.md`.
+- **Which spec this worktree is on** — the `spec:` field in `.workspace/MISSION.md`, a
+  repo-relative path edited like any other line. `write-plan` sets it as it writes the spec; in a
+  T3 the build worktrees are cut afterwards, so each one's `spec:` is set by the developer or the
+  first session. There is no bind command and nothing to run.
 - **Keep `status:` honest** — `ready` means **no open decisions remain**; never flip to `ready` over a guess.
-- **Conclusion, not journey** — the spec is *what to build*; the planning path goes in
-  `<slug>.thoughts.md` (not read by the build), repo context is *linked* from `agent_docs/`
-  (never pasted in), and raw in-flight working notes go in the gitignored `.context/<slug>.md`
-  scratch notepad — never dumped into the spec.
+- **Conclusion, not journey** — the spec is *what to build*. The planning path (decisions,
+  evidence, rejected alternatives) lives in the untracked `.workspace/LOG.md` and graduates INTO
+  the spec; repo context is *linked* from `agent_docs/`, never pasted in.
 - **Hit an open design point? Hard-stop and flag it back to plan** — don't design through it here.
+
+Retired — if you find one, it is a leftover, not a convention: `specs/<slug>.thoughts.md` and
+`.context/<slug>.md` (both → `.workspace/LOG.md`), `specs/<slug>.sessions/`
+(→ `.workspace/history/`), `.claude/active-spec` and `make work` (→ the `spec:` field above).

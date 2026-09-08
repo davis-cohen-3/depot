@@ -1,0 +1,3 @@
+a2134c5f0124e605bad92888ad517edcf7353ee7
+# harness source commit at adoption — written by adopt-harness/copy.sh (decision O)
+# staleness: run  copy.sh --check <this-repo>  from a harness clone
