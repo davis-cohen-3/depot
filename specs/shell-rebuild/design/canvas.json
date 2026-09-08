@@ -1,0 +1,15 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "title": "Desktop", "x": 0, "y": 0, "w": 1440, "h": 900 },
+    { "file": "PhoneList.dc.html", "title": "Phone · list", "x": 1560, "y": 0, "w": 390, "h": 844 },
+    { "file": "PhoneTerminal.dc.html", "title": "Phone · terminal", "x": 2050, "y": 0, "w": 390, "h": 844 },
+    { "file": "PhoneActions.dc.html", "title": "Phone · worktree actions", "x": 2540, "y": 0, "w": 390, "h": 844 }
+  ],
+  "annotations": [
+    { "id": "what-changed", "x": 0, "y": -420, "w": 480, "text": "WHAT CHANGED vs today\n\n• Home is the list. No dashboard screen. The right side shows open panes; with nothing open it shows the selected worktree's launch buttons.\n\n• One navigation model: select a worktree, open sessions as panes. The dashboard / worktree / panes tabs are gone.\n\n• Every worktree action lives in one place: the context bar on desktop, the ⋯ sheet on the phone. List rows carry no buttons." },
+    { "id": "naming-panes", "x": 560, "y": -420, "w": 480, "text": "NAMING AND PANES\n\n• Sessions are named by launcher, with an ordinal only when a worktree has two of the same kind (claude 1, claude 2, shell). No titles, no backend change.\n\n• \"open\" marks a session showing in a pane; \"live\" and \"exited\" are the process state. Pane cap stays at 3, side by side. Closing a pane never ends the session; End session lives in the pane's ⋯ menu.\n\n• The tmux status bar no longer shows inside a pane." },
+    { "id": "phone", "x": 1560, "y": -420, "w": 480, "text": "PHONE\n\n• List → terminal in one tap. Back returns to the list where you left it. The list scrolls; the artboard shows the first screenful.\n\n• A key bar (esc, tab, ctrl, arrows) sits above the keyboard because mobile Safari has none of them. Client-only.\n\n• The real iOS status bar and keyboard are not drawn here; they render over this layout." },
+    { "id": "not-in-this-pass", "x": 2120, "y": -420, "w": 480, "text": "NOT IN THIS PASS\n\n• A file browser: the daemon has no directory-listing endpoint, so the file pane keeps a typed path.\n\n• Session titles, notifications, PR status.\n\n• Visual language stays the existing one (IBM Plex, near-black, teal). Nothing new to learn." }
+  ],
+  "launch": { "view": "canvas" }
+}
