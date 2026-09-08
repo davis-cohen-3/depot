@@ -390,6 +390,29 @@ test('a running dev app blocks trash with a readable message', async () => {
   confirm.mockRestore();
 });
 
+test('a confirmation_required conflict surfaces without a second trash attempt', async () => {
+  const needsConfirm = Object.assign(new Error('/api/worktrees conflict: confirmation_required'), {
+    detail: {
+      code: 'confirmation_required',
+      project: 'depot',
+      worktree: 'main',
+    } satisfies TrashConflict,
+  });
+  mocks.trashWorktree.mockRejectedValue(needsConfirm);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktree main'));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('confirmation_required');
+  // only the dirty conflict retries; every other shape is reported as-is
+  expect(mocks.trashWorktree).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
+});
+
 test('a missing worktree disables every action but New worktree', async () => {
   mocks.fetchTree.mockResolvedValue(
     treeOf(
