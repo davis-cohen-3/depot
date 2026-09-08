@@ -11,7 +11,7 @@ function labelKey(session: SessionNode): string {
 
 // created_at is an ISO-8601 UTC string, so lexical order is chronological; `id` only breaks ties
 // so that two sessions launched in the same second keep a stable ordinal across refreshes.
-function byAge(a: SessionNode, b: SessionNode): number {
+export function byAge(a: SessionNode, b: SessionNode): number {
   return a.created_at === b.created_at
     ? a.id.localeCompare(b.id)
     : a.created_at.localeCompare(b.created_at);
