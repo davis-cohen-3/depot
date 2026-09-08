@@ -1,7 +1,7 @@
 <!-- Sub-spec of specs/shell-rebuild/ (T3, task 01). NARROWER than a standalone T2: shared
      context lives in ./README.md — link to it, don't restate. One build run executes this file. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [terminal-I/O, frontend-state]
 ---

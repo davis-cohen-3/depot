@@ -3,6 +3,7 @@ import type { Launcher } from '../api.ts';
 interface LaunchMenuProps {
   launchers: Launcher[];
   variant: 'menu' | 'buttons';
+  disabled?: boolean;
   onLaunch: (launcher: string) => void;
 }
 
@@ -10,7 +11,7 @@ function byName(a: Launcher, b: Launcher): number {
   return a.name.localeCompare(b.name);
 }
 
-export function LaunchMenu({ launchers, variant, onLaunch }: LaunchMenuProps) {
+export function LaunchMenu({ launchers, variant, disabled, onLaunch }: LaunchMenuProps) {
   const sorted = [...launchers].sort(byName);
   if (variant === 'buttons') {
     return (
@@ -20,6 +21,7 @@ export function LaunchMenu({ launchers, variant, onLaunch }: LaunchMenuProps) {
             key={launcher.name}
             className={index === 0 ? 'primary-button' : 'quiet-button'}
             aria-label={`Launch ${launcher.name}`}
+            disabled={disabled}
             onClick={() => onLaunch(launcher.name)}
           >
             {launcher.name}
@@ -36,6 +38,7 @@ export function LaunchMenu({ launchers, variant, onLaunch }: LaunchMenuProps) {
           className="menu-item"
           role="menuitem"
           aria-label={`Launch ${launcher.name}`}
+          disabled={disabled}
           onClick={() => onLaunch(launcher.name)}
         >
           <span>{launcher.name}</span>

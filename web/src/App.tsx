@@ -27,7 +27,9 @@ import { ContextBar, type ContextMenu } from './components/ContextBar.tsx';
 import { EmptyStage } from './components/EmptyStage.tsx';
 import { NewWorktreeForm } from './components/NewWorktreeForm.tsx';
 import { PaneGrid } from './components/PaneGrid.tsx';
+import { PhoneList } from './components/PhoneList.tsx';
 import { Rail } from './components/Rail.tsx';
+import { Sheet, WorktreeSheet } from './components/WorktreeSheet.tsx';
 import { isDepotUpdateReady, subscribeDepotUpdates } from './pwa.ts';
 import { useEvents } from './useEvents.ts';
 import { useIsPhone } from './useIsPhone.ts';
@@ -62,6 +64,7 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [phoneView, setPhoneView] = useState<'list' | 'pane'>('list');
+  const [sheet, setSheet] = useState<Selection | null>(null);
   const [activePaneId, setActivePaneId] = useState<string | null>(null);
   const { panes, open, close, replace } = usePanes();
   const phone = useIsPhone();
@@ -90,6 +93,7 @@ export function App() {
       setActivePaneId(pane.id);
       setPhoneView('pane');
       setMenu(null);
+      setSheet(null);
     },
     [open],
   );
@@ -141,27 +145,44 @@ export function App() {
   // tmux session → the worktree and label it belongs to, so pane titles and the pane menu follow
   // the tree rather than whatever was true when the pane was opened.
   const sessionIndex = useMemo(() => {
-    const index = new Map<string, { title: string; endable: boolean }>();
+    const index = new Map<
+      string,
+      { title: string; endable: boolean; label: string; worktree: string; meta: string }
+    >();
     if (!tree) return index;
     for (const project of tree.projects) {
       for (const worktree of project.worktrees) {
         const labels = sessionLabels(worktree.sessions);
+        const meta = [project.name, worktree.branch].filter(Boolean).join(' · ');
         for (const session of worktree.sessions) {
+          const label = labels.get(session.id) ?? session.launcher;
           index.set(session.tmux_session, {
-            title: paneTitle('terminal', labels.get(session.id) ?? session.launcher, worktree.name),
+            title: paneTitle('terminal', label, worktree.name),
             endable: true,
+            label,
+            worktree: worktree.name,
+            meta,
           });
         }
         if (worktree.dev_app) {
           index.set(worktree.dev_app.session, {
             title: paneTitle('dev', '', worktree.name),
             endable: false,
+            label: 'dev',
+            worktree: worktree.name,
+            meta,
           });
         }
       }
     }
     for (const session of tree.unassigned_sessions) {
-      index.set(session.tmux_session, { title: unassignedLabel(session), endable: true });
+      index.set(session.tmux_session, {
+        title: unassignedLabel(session),
+        endable: true,
+        label: session.launcher || session.kind,
+        worktree: session.tmux_session,
+        meta: 'unassigned',
+      });
     }
     return index;
   }, [tree]);
@@ -186,6 +207,21 @@ export function App() {
     [sessionIndex],
   );
 
+  // A session that ends elsewhere — another device, or the desktop — simply stops appearing in the
+  // daemon's tree. When that happens to the pane the phone is showing full-screen, fall back to the
+  // list instead of leaving a dead terminal up. Judged against the *previous* tree rather than mere
+  // absence: a session opened straight after launchSession is not in the tree yet, and must not be
+  // mistaken for one that went away.
+  const knownSessions = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    const previous = knownSessions.current;
+    knownSessions.current = new Set(sessionIndex.keys());
+    if (!previous) return;
+    const active = panes.find((pane) => pane.id === activePaneId);
+    if (active?.kind !== 'terminal') return;
+    if (previous.has(active.session) && !sessionIndex.has(active.session)) setPhoneView('list');
+  }, [activePaneId, panes, sessionIndex]);
+
   const openTerminal = useCallback(
     (session: string, title: string) => openPane({ kind: 'terminal', id: session, title, session }),
     [openPane],
@@ -194,6 +230,12 @@ export function App() {
   const handleSelectWorktree = useCallback((project: string, worktree: string) => {
     setSelected({ project, worktree });
     setMenu(null);
+  }, []);
+
+  // The phone's card header selects and opens the sheet in one tap; the desktop keeps them apart.
+  const handleOpenActions = useCallback((project: string, worktree: string) => {
+    setSelected({ project, worktree });
+    setSheet({ project, worktree });
   }, []);
 
   const handleOpenSession = useCallback(
@@ -301,6 +343,7 @@ export function App() {
       createWorktree(project, branch, base)
         .then((created) => {
           setCreatingWorktree(null);
+          setSheet(null);
           setSelected({ project, worktree: created.name });
           refresh();
         })
@@ -410,6 +453,10 @@ export function App() {
   const selectedProject = selected
     ? (tree?.projects.find((project) => project.name === selected.project) ?? null)
     : null;
+  const sheetNode = sheet ? findWorktree(tree, sheet.project, sheet.worktree) : null;
+  const sheetProject = sheet
+    ? (tree?.projects.find((project) => project.name === sheet.project) ?? null)
+    : null;
   // Strict lookup, no fallback: when the pane behind activePaneId is gone — ended, closed, or
   // evicted — the phone falls back to the list rather than swapping in whichever pane happens to
   // be first, which would drop the user into another live agent's terminal.
@@ -477,54 +524,92 @@ export function App() {
     />
   );
 
-  const worktreeForm = creatingWorktree ? (
-    <div className="popover-host">
-      <NewWorktreeForm
-        project={creatingWorktree}
-        creating={creating}
-        onSubmit={(branch, base) => handleCreateWorktree(creatingWorktree, branch, base)}
-        onCancel={() => setCreatingWorktree(null)}
-      />
-    </div>
+  const newWorktreeForm = creatingWorktree ? (
+    <NewWorktreeForm
+      project={creatingWorktree}
+      creating={creating}
+      onSubmit={(branch, base) => handleCreateWorktree(creatingWorktree, branch, base)}
+      onCancel={() => setCreatingWorktree(null)}
+    />
   ) : null;
 
-  if (showPhonePane) {
+  const projectForm = addingProject ? (
+    <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
+  ) : null;
+
+  if (phone) {
+    // The list is hidden, never unmounted, so returning to it keeps the scroll position; only the
+    // active pane renders, while the rest stay in `panes` for the desktop.
+    const chrome = activePane?.kind === 'terminal' ? sessionIndex.get(activePane.session) : null;
+    const backToList = () => setPhoneView('list');
     return (
       <div className="shell">
-        <div className="phone-pane">
-          <header className="phone-pane-bar">
-            <button
-              className="quiet-button"
-              aria-label="Back to list"
-              onClick={() => setPhoneView('list')}
-            >
-              ‹ Back
-            </button>
-            <span className="pane-title">{activePane.title}</span>
-          </header>
-          {banner}
-          {errorStrip}
+        {banner}
+        {errorStrip}
+        <PhoneList
+          tree={tree}
+          offline={events.status === 'offline'}
+          hidden={showPhonePane}
+          onOpenSession={handleOpenSession}
+          onOpenActions={handleOpenActions}
+          onNewWorktree={setCreatingWorktree}
+          onAddProject={() => setAddingProject(true)}
+          onReconnect={() => {
+            events.reconnect();
+            refresh();
+          }}
+        />
+        {showPhonePane ? (
           <PaneGrid
             panes={[activePane]}
             endable={endable}
             onClose={close}
             onEndSession={handleEndSession}
+            phone={{
+              label: chrome?.label ?? activePane.title,
+              worktree: chrome?.worktree ?? '',
+              meta: chrome?.meta ?? '',
+              onBack: backToList,
+            }}
           />
-        </div>
+        ) : null}
+        {creatingWorktree ? (
+          <Sheet label="New worktree" onClose={() => setCreatingWorktree(null)}>
+            {newWorktreeForm}
+          </Sheet>
+        ) : sheet && sheetNode ? (
+          <WorktreeSheet
+            project={sheet.project}
+            worktree={sheetNode}
+            launchers={tree?.launchers ?? []}
+            devCapable={sheetProject?.dev ?? false}
+            onLaunch={(launcher) => handleLaunch(sheet.project, sheet.worktree, launcher)}
+            onOpenDev={() => handleOpenDev(sheet.project, sheet.worktree)}
+            onStartDev={() => handleStartDev(sheet.project, sheet.worktree)}
+            onStopDev={() => handleStopDev(sheet.project, sheet.worktree)}
+            onOpenDiff={() => openDiff(sheet.project, sheet.worktree)}
+            onOpenFile={() => openMarkdown(sheet.project, sheet.worktree)}
+            onNewWorktree={() => setCreatingWorktree(sheet.project)}
+            onTrash={() => {
+              setSheet(null);
+              handleTrash(sheet.project, sheet.worktree);
+            }}
+            onClose={() => setSheet(null)}
+          />
+        ) : null}
+        {projectForm}
       </div>
     );
   }
 
   return (
     <div className="shell">
-      {phone ? null : rail}
+      {rail}
       <div className="stage">
         {banner}
         {contextBar}
         {errorStrip}
-        {phone ? (
-          rail
-        ) : displayPanes.length > 0 ? (
+        {displayPanes.length > 0 ? (
           <PaneGrid
             panes={displayPanes}
             endable={endable}
@@ -542,10 +627,8 @@ export function App() {
           />
         )}
       </div>
-      {addingProject ? (
-        <AddProjectForm onSubmit={handleAddProject} onCancel={() => setAddingProject(false)} />
-      ) : null}
-      {worktreeForm}
+      {projectForm}
+      {newWorktreeForm ? <div className="popover-host">{newWorktreeForm}</div> : null}
     </div>
   );
 }

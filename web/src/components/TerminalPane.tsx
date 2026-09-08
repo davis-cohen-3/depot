@@ -3,22 +3,44 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
-import { CloseIcon } from './PaneIcons.tsx';
+import { keySequence, withStickyCtrl, type BarKey } from '../keybar.ts';
+import { KeyBar } from './KeyBar.tsx';
+import { BackIcon, CloseIcon } from './PaneIcons.tsx';
 import { PaneMenu } from './PaneMenu.tsx';
 
 const wsProto = () => (location.protocol === 'https:' ? 'wss:' : 'ws:');
 const MAX_RECONNECT_ATTEMPTS = 5;
+
+/** Full-screen phone chrome: the 56px header replaces the desktop one and the key bar appears. */
+export interface PhoneChrome {
+  label: string;
+  worktree: string;
+  meta: string;
+  onBack: () => void;
+}
 
 interface TerminalPaneProps {
   session: string;
   title: string;
   onClose: (session: string) => void;
   onEndSession?: () => void;
+  phone?: PhoneChrome;
 }
 
-export function TerminalPane({ session, title, onClose, onEndSession }: TerminalPaneProps) {
+export function TerminalPane({ session, title, onClose, onEndSession, phone }: TerminalPaneProps) {
   const holder = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState('connecting');
+  // The pending sticky ctrl, held as the session it was armed for rather than a bare flag: an arm
+  // belongs to one pty, so pointing this pane at another session drops it instead of converting
+  // that session's next keystroke. Mirrored in a ref because the socket effect reads it on every
+  // chunk and must not be re-run — that would drop the connection.
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  const armed = useRef<string | null>(null);
+  const ctrlArmed = armedFor === session;
+  // The single opening the chrome gets onto the pty: a closed set of named keys, assigned while
+  // the socket lives and cleared on teardown. Nothing outside this component can put arbitrary
+  // bytes on the wire, and a tap that lands after the pane is gone reaches nothing.
+  const pressKey = useRef<((key: BarKey) => void) | null>(null);
 
   useEffect(() => {
     const element = holder.current;
@@ -45,6 +67,15 @@ export function TerminalPane({ session, title, onClose, onEndSession }: Terminal
     // user-typed ever reaches the socket except as the keystrokes xterm reports.
     const send = (bytes: Uint8Array) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(bytes);
+    };
+
+    // Typed or tapped, every chunk consumes the pending ctrl before it is encoded. `session` here
+    // is the effect's own, so an arm left over from another one is simply not armed.
+    const sendChunk = (chunk: string) => {
+      const next = withStickyCtrl(chunk, armed.current === session);
+      armed.current = next.armed ? session : null;
+      setArmedFor(armed.current);
+      send(encoder.encode(next.data));
     };
 
     const sendResize = () => {
@@ -74,7 +105,8 @@ export function TerminalPane({ session, title, onClose, onEndSession }: Terminal
       };
     };
 
-    const data = term.onData((chunk) => send(encoder.encode(chunk)));
+    const data = term.onData(sendChunk);
+    pressKey.current = (key) => sendChunk(keySequence(key, term.modes.applicationCursorKeysMode));
     const observer = new ResizeObserver(() => {
       fit.fit();
       sendResize();
@@ -84,6 +116,7 @@ export function TerminalPane({ session, title, onClose, onEndSession }: Terminal
 
     return () => {
       disposed = true;
+      pressKey.current = null;
       clearTimeout(retry);
       observer.disconnect();
       data.dispose();
@@ -92,22 +125,51 @@ export function TerminalPane({ session, title, onClose, onEndSession }: Terminal
     };
   }, [session]);
 
+  const toggleCtrl = () => {
+    armed.current = ctrlArmed ? null : session;
+    setArmedFor(armed.current);
+  };
+
   return (
     <section className="pane">
-      <header className="pane-header">
-        <span className={`pane-status ${status}`} title={status} />
-        <span className="pane-title">{title}</span>
-        <span className="spacer" />
-        <PaneMenu title={title} onEndSession={onEndSession} onClose={() => onClose(session)} />
-        <button
-          className="pane-icon"
-          aria-label={`Close ${title}`}
-          onClick={() => onClose(session)}
-        >
-          <CloseIcon />
-        </button>
-      </header>
+      {phone ? (
+        <header className="phone-pane-header">
+          <button className="phone-pane-back" aria-label="Back to list" onClick={phone.onBack}>
+            <BackIcon />
+          </button>
+          <div className="phone-pane-id">
+            <span className="phone-pane-line">
+              <span className={`pane-status ${status}`} title={status} />
+              <span className="truncate">{phone.label}</span>
+              <span className="phone-pane-worktree truncate">· {phone.worktree}</span>
+            </span>
+            <span className="phone-pane-meta truncate">{phone.meta}</span>
+          </div>
+          <PaneMenu title={title} onEndSession={onEndSession} onClose={() => onClose(session)} />
+        </header>
+      ) : (
+        <header className="pane-header">
+          <span className={`pane-status ${status}`} title={status} />
+          <span className="pane-title">{title}</span>
+          <span className="spacer" />
+          <PaneMenu title={title} onEndSession={onEndSession} onClose={() => onClose(session)} />
+          <button
+            className="pane-icon"
+            aria-label={`Close ${title}`}
+            onClick={() => onClose(session)}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+      )}
       <div className="pane-term" ref={holder} />
+      {phone ? (
+        <KeyBar
+          ctrlArmed={ctrlArmed}
+          onKey={(key) => pressKey.current?.(key)}
+          onToggleCtrl={toggleCtrl}
+        />
+      ) : null}
     </section>
   );
 }

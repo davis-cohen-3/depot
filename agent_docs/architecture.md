@@ -33,7 +33,9 @@ generic live/exited/missing and is never classified semantically.
 
 The daemon exposes `/api/health`, `/api/tree`, session launch/close, Git worktree create/trash,
 confined file and diff reads, dev-app start/stop, `/ws/events`, and `/ws/term/{target}`. The web
-shell never launches on load, tree refresh, pane restore, or service-worker update.
+shell never launches on load, tree refresh, pane restore, or service-worker update. The shell's
+phone layout is list → pane: one full-screen pane at a time, reached from the card list and
+returned to with Back; it consumes exactly the same routes as the desktop.
 
 ## Persistence
 

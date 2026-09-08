@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { SessionNode, TrashConflict, Tree as TreeData, WorktreeNode } from './api.ts';
 
@@ -17,40 +17,81 @@ const mocks = vi.hoisted(() => ({
 const eventsMock = vi.hoisted(() => ({
   status: 'online' as 'connecting' | 'online' | 'offline',
   reconnect: vi.fn(),
+  // the onTreeChanged the real hook fires on a tree_changed frame, captured so a test can
+  // deliver one without a socket
+  fireTreeChanged: null as null | (() => void),
 }));
 
 const phone = vi.hoisted(() => ({ value: false }));
 
 vi.mock('./api.ts', () => mocks);
 vi.mock('./useEvents.ts', () => ({
-  useEvents: () => ({ status: eventsMock.status, reconnect: eventsMock.reconnect }),
+  useEvents: (onTreeChanged: () => void) => {
+    eventsMock.fireTreeChanged = onTreeChanged;
+    return { status: eventsMock.status, reconnect: eventsMock.reconnect };
+  },
 }));
 vi.mock('./useIsPhone.ts', () => ({ useIsPhone: () => phone.value }));
+// The panes are stubbed, but the phone chrome App hands them is part of App's own contract, so
+// the stubs surface it: the back control and the header pieces resolved from the tree.
+interface StubPhone {
+  label: string;
+  worktree: string;
+  meta: string;
+  onBack: () => void;
+}
+
+function BackStub({ onBack }: { onBack: () => void }) {
+  return (
+    <button aria-label="Back to list" onClick={onBack}>
+      back
+    </button>
+  );
+}
+
 vi.mock('./components/TerminalPane.tsx', () => ({
   TerminalPane: ({
     session,
     title,
     onClose,
     onEndSession,
+    phone,
   }: {
     session: string;
     title: string;
     onClose: (id: string) => void;
     onEndSession?: () => void;
+    phone?: StubPhone;
   }) => (
     <div data-testid="terminal-pane">
       <span>{title}</span>
       <span>{session}</span>
+      {phone ? (
+        <>
+          <span data-testid="pane-chrome">{`${phone.label} | ${phone.worktree} | ${phone.meta}`}</span>
+          <BackStub onBack={phone.onBack} />
+        </>
+      ) : null}
       <button onClick={() => onClose(session)}>close pane {title}</button>
       {onEndSession ? <button onClick={onEndSession}>end session {title}</button> : null}
     </div>
   ),
 }));
 vi.mock('./components/DiffPane.tsx', () => ({
-  DiffPane: ({ title }: { title: string }) => <div data-testid="diff-pane">{title}</div>,
+  DiffPane: ({ title, onBack }: { title: string; onBack?: () => void }) => (
+    <div data-testid="diff-pane">
+      {title}
+      {onBack ? <BackStub onBack={onBack} /> : null}
+    </div>
+  ),
 }));
 vi.mock('./components/MarkdownPane.tsx', () => ({
-  MarkdownPane: ({ title }: { title: string }) => <div data-testid="markdown-pane">{title}</div>,
+  MarkdownPane: ({ title, onBack }: { title: string; onBack?: () => void }) => (
+    <div data-testid="markdown-pane">
+      {title}
+      {onBack ? <BackStub onBack={onBack} /> : null}
+    </div>
+  ),
 }));
 
 import { App } from './App.tsx';
@@ -562,23 +603,172 @@ test('a tree fetch failure surfaces in the error strip', async () => {
   expect(alert.textContent).toContain('daemon down');
 });
 
-test('the phone fallback shows the rail, then one pane with a back button', async () => {
+async function renderPhoneApp() {
   phone.value = true;
-  await renderApp();
+  render(<App />);
+  await screen.findByLabelText('Actions for main');
+}
+
+const listElement = () => document.querySelector('.phone-list');
+
+test('a session row opens full-screen and back returns to the very same list element', async () => {
+  await renderPhoneApp();
+  const list = listElement();
+  expect(list).toBeTruthy();
   expect(screen.queryByTestId('terminal-pane')).toBeNull();
 
   fireEvent.click(screen.getByLabelText('Open session codex in main'));
-  const pane = screen.getByTestId('terminal-pane');
-  expect(within(pane).getByText('codex · main')).toBeTruthy();
-  expect(screen.queryByLabelText('Select worktree main')).toBeNull();
+  expect(within(screen.getByTestId('terminal-pane')).getByText('codex · main')).toBeTruthy();
+  expect(listElement()).toBe(list);
+  expect(list?.hasAttribute('hidden')).toBe(true);
 
   fireEvent.click(screen.getByLabelText('Back to list'));
-  expect(screen.getByLabelText('Select worktree main')).toBeTruthy();
+  expect(listElement()).toBe(list);
+  expect(list?.hasAttribute('hidden')).toBe(false);
   expect(screen.queryByTestId('terminal-pane')).toBeNull();
 });
 
-test('ending the session shown full-screen returns to the list, never another session', async () => {
+test('the phone pane header is dressed from the tree, not from the pane record', async () => {
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+
+  expect(screen.getByTestId('pane-chrome').textContent).toBe('codex | main | depot · main');
+});
+
+test('Close pane returns to the list and never ends the session', async () => {
+  await renderPhoneApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+
+  fireEvent.click(screen.getByText('close pane codex · main'));
+
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(listElement()?.hasAttribute('hidden')).toBe(false);
+  expect(mocks.closeSession).not.toHaveBeenCalled();
+});
+
+test('a card header opens the sheet and a launcher lands in the pane', async () => {
+  mocks.launchSession.mockResolvedValue({ tmux_session: 'tmux-new' });
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  expect(screen.getByRole('dialog', { name: 'main actions' })).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Launch shell'));
+  await waitFor(() => expect(mocks.launchSession).toHaveBeenCalledWith('depot', 'main', 'shell'));
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(listElement()?.hasAttribute('hidden')).toBe(true);
+});
+
+test('an empty worktree reaches the same sheet through Launch a session', async () => {
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Launch a session in side'));
+
+  expect(screen.getByRole('dialog', { name: 'side actions' })).toBeTruthy();
+});
+
+test('the sheet starts the dev app and opens its pane', async () => {
+  mocks.startDevApp.mockResolvedValue({ session: 'dev-main', port: 43005 });
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByText('Start dev app'));
+
+  await waitFor(() => expect(mocks.startDevApp).toHaveBeenCalledWith('depot', 'main'));
+  await waitFor(() =>
+    expect(within(screen.getByTestId('terminal-pane')).getByText('dev · main')).toBeTruthy(),
+  );
+});
+
+test('a running dev app opens from its row and stops from the button beside it', async () => {
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  mocks.stopDevApp.mockResolvedValue(undefined);
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+  expect(within(screen.getByTestId('terminal-pane')).getByText('dev · main')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Back to list'));
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByText('Stop'));
+
+  await waitFor(() => expect(mocks.stopDevApp).toHaveBeenCalledWith('depot', 'main'));
+});
+
+test('diff and file open full-screen from the sheet, each with a way back', async () => {
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByText('Diff'));
+  expect(screen.getByTestId('diff-pane')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Back to list'));
+  expect(listElement()?.hasAttribute('hidden')).toBe(false);
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByText('File'));
+  expect(screen.getByTestId('markdown-pane')).toBeTruthy();
+  expect(screen.getByLabelText('Back to list')).toBeTruthy();
+});
+
+test('New worktree replaces the action list with the form, and cancel brings it back', async () => {
+  await renderPhoneApp();
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+
+  fireEvent.click(screen.getByText('New worktree'));
+  expect(screen.queryByRole('dialog', { name: 'main actions' })).toBeNull();
+  expect(screen.getByRole('form', { name: 'New worktree in depot' })).toBeTruthy();
+
+  fireEvent.click(screen.getByText('Cancel'));
+  expect(screen.getByRole('dialog', { name: 'main actions' })).toBeTruthy();
+});
+
+test('the project row opens the new-worktree form on its own', async () => {
+  mocks.createWorktree.mockResolvedValue({ name: 'feat/x' });
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('New worktree in depot'));
+  expect(screen.queryByRole('dialog', { name: 'main actions' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('branch'), { target: { value: 'feat/x' } });
+  fireEvent.click(screen.getByText('Create'));
+
+  await waitFor(() => expect(mocks.createWorktree).toHaveBeenCalledWith('depot', 'feat/x', ''));
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+});
+
+test('trash closes the sheet before it asks', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  await renderPhoneApp();
+
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main'));
+  confirm.mockRestore();
+});
+
+test('a deep link lands straight in pane view', async () => {
   phone.value = true;
+  window.history.replaceState({}, '', '/session/session-1');
+  render(<App />);
+
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(listElement()?.hasAttribute('hidden')).toBe(true);
+});
+
+test('the phone carries neither the rail nor the desktop context bar', async () => {
+  await renderPhoneApp();
+
+  expect(screen.queryByLabelText('Select worktree main')).toBeNull();
+  expect(screen.queryByLabelText('depot / main')).toBeNull();
+  expect(document.querySelector('.rail')).toBeNull();
+});
+
+test('ending the session shown full-screen returns to the list, never another session', async () => {
   mocks.closeSession.mockResolvedValue(undefined);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   mocks.fetchTree.mockResolvedValue(
@@ -592,7 +782,7 @@ test('ending the session shown full-screen returns to the list, never another se
       }),
     ),
   );
-  await renderApp();
+  await renderPhoneApp();
 
   // open both, so the deck still holds one after the other ends
   fireEvent.click(screen.getByLabelText('Open session codex 1 in main'));
@@ -604,17 +794,42 @@ test('ending the session shown full-screen returns to the list, never another se
   await waitFor(() => expect(mocks.closeSession).toHaveBeenCalledWith('b'));
 
   // the remaining pane belongs to a different session — it must not be swapped in silently
-  await waitFor(() => expect(screen.getByLabelText('Select worktree main')).toBeTruthy());
+  await waitFor(() => expect(listElement()?.hasAttribute('hidden')).toBe(false));
   expect(screen.queryByTestId('terminal-pane')).toBeNull();
   confirm.mockRestore();
 });
 
-test('the phone fallback keeps the context bar actions reachable', async () => {
-  phone.value = true;
-  await renderApp();
-  fireEvent.click(screen.getByLabelText('Select worktree main'));
-  expect(screen.getByLabelText('depot / main')).toBeTruthy();
-  expect(screen.getByLabelText('Launch')).toBeTruthy();
-  expect(screen.getByText('Diff')).toBeTruthy();
-  expect(screen.getByLabelText('More actions')).toBeTruthy();
+test('a tree refresh that drops the shown session returns to the list', async () => {
+  await renderPhoneApp();
+  fireEvent.click(screen.getByLabelText('Open session codex in main'));
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+
+  // the session ends somewhere else — another device, or the desktop — so the daemon's next
+  // tree simply no longer carries it
+  mocks.fetchTree.mockResolvedValue(treeOf(worktree({ name: 'main' }), side));
+  await act(async () => {
+    eventsMock.fireTreeChanged?.();
+  });
+
+  await waitFor(() => expect(listElement()?.hasAttribute('hidden')).toBe(false));
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+});
+
+test('a session opened before the tree knows it is not mistaken for one that ended', async () => {
+  mocks.launchSession.mockResolvedValue({ tmux_session: 'tmux-new' });
+  await renderPhoneApp();
+  fireEvent.click(screen.getByLabelText('Actions for main'));
+  fireEvent.click(screen.getByLabelText('Launch shell'));
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+
+  // the daemon's tree refreshes twice and still does not carry the new session
+  await act(async () => {
+    eventsMock.fireTreeChanged?.();
+  });
+  await act(async () => {
+    eventsMock.fireTreeChanged?.();
+  });
+
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+  expect(listElement()?.hasAttribute('hidden')).toBe(true);
 });

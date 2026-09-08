@@ -79,8 +79,8 @@ navigation model, and nothing from the old `Dashboard` / `WorktreeOverview` / `T
 ## Tasks (ordered; each is ONE build run)
 | #  | Sub-spec | Deps | Hotspots | Status |
 |----|----------|------|----------|--------|
-| 01 | [desktop shell: rail, context bar, stage, styles, session naming](./01-desktop-shell.md) | — | terminal-I/O, frontend-state | ready |
-| 02 | [phone: list, terminal with key bar, actions sheet; cutover](./02-phone-and-cutover.md) | 01 | terminal-I/O | ready |
+| 01 | [desktop shell: rail, context bar, stage, styles, session naming](./01-desktop-shell.md) | — | terminal-I/O, frontend-state | done |
+| 02 | [phone: list, terminal with key bar, actions sheet; cutover](./02-phone-and-cutover.md) | 01 | terminal-I/O | done |
 
 ## Sequencing & integration
 Two build runs, 01 → 02, each on its own branch and PR (`shell-rebuild/01-desktop-shell`,
