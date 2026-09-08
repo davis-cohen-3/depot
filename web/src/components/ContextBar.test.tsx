@@ -67,6 +67,18 @@ test('reports a running dev app and its port', () => {
   expect(screen.queryByText('Start dev')).toBeNull();
 });
 
+test('a live dev app with no port yet is not reported as exited', () => {
+  renderBar({ worktree: worktree({ dev_app: { session: 'dev', state: 'live', port: null } }) });
+  expect(screen.getByText('dev app live')).toBeTruthy();
+  expect(screen.queryByText('dev app exited')).toBeNull();
+  expect(screen.getByText('Stop dev')).toBeTruthy();
+});
+
+test('an exited dev app says so', () => {
+  renderBar({ worktree: worktree({ dev_app: { session: 'dev', state: 'exited', port: 43377 } }) });
+  expect(screen.getByText('dev app exited')).toBeTruthy();
+});
+
 test('offers Start dev only for a dev-capable project with nothing running', () => {
   renderBar();
   expect(screen.getByText('Start dev')).toBeTruthy();

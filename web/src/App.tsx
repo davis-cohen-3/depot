@@ -410,8 +410,11 @@ export function App() {
   const selectedProject = selected
     ? (tree?.projects.find((project) => project.name === selected.project) ?? null)
     : null;
-  const activePane = displayPanes.find((pane) => pane.id === activePaneId) ?? displayPanes[0];
-  const showPhonePane = phone && phoneView === 'pane' && activePane !== undefined;
+  // Strict lookup, no fallback: when the pane behind activePaneId is gone — ended, closed, or
+  // evicted — the phone falls back to the list rather than swapping in whichever pane happens to
+  // be first, which would drop the user into another live agent's terminal.
+  const activePane = displayPanes.find((pane) => pane.id === activePaneId) ?? null;
+  const showPhonePane = phone && phoneView === 'pane' && activePane !== null;
 
   const contextBar =
     selected && selectedNode ? (
@@ -504,10 +507,7 @@ export function App() {
           <PaneGrid
             panes={[activePane]}
             endable={endable}
-            onClose={(id) => {
-              close(id);
-              setPhoneView('list');
-            }}
+            onClose={close}
             onEndSession={handleEndSession}
           />
         </div>

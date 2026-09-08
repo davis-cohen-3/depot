@@ -93,7 +93,11 @@ export function ContextBar({
           <span className={`context-git ${git.tone}`}>{git.text}</span>
           {dev ? (
             <span className="context-dev">
-              {dev.state === 'live' && dev.port ? `dev app on :${dev.port}` : 'dev app exited'}
+              {dev.state !== 'live'
+                ? 'dev app exited'
+                : dev.port
+                  ? `dev app on :${dev.port}`
+                  : 'dev app live'}
             </span>
           ) : null}
         </div>

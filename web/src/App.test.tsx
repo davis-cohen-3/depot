@@ -347,6 +347,29 @@ test('trash confirms, closes the worktree panes, and clears the selection', asyn
   confirm.mockRestore();
 });
 
+test('trash closes the worktree dev, diff and file panes too', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.fetchTree.mockResolvedValue(devRunning());
+
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open dev app in main'));
+  fireEvent.click(screen.getByText('Diff'));
+  fireEvent.click(screen.getByText('File'));
+  expect(screen.getByTestId('terminal-pane')).toBeTruthy();
+  expect(screen.getByTestId('diff-pane')).toBeTruthy();
+  expect(screen.getByTestId('markdown-pane')).toBeTruthy();
+
+  mocks.fetchTree.mockResolvedValue(treeOf(side));
+  fireEvent.click(screen.getByLabelText('More actions'));
+  fireEvent.click(screen.getByText('Trash main'));
+
+  await waitFor(() => expect(screen.queryByTestId('terminal-pane')).toBeNull());
+  expect(screen.queryByTestId('diff-pane')).toBeNull();
+  expect(screen.queryByTestId('markdown-pane')).toBeNull();
+  confirm.mockRestore();
+});
+
 test('a dirty worktree asks a second time before discarding changes', async () => {
   const dirty = Object.assign(new Error('conflict'), {
     detail: {
@@ -472,6 +495,40 @@ test('a stored pane whose session died is not restored', async () => {
   expect(screen.getByText('codex · main')).toBeTruthy();
 });
 
+test('a stored dev pane is restored while its dev app is live', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'dev-main', title: 'dev · main', session: 'dev-main' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(devRunning());
+  await renderApp();
+  await waitFor(() => expect(screen.getByTestId('terminal-pane')).toBeTruthy());
+  expect(screen.getByText('dev · main')).toBeTruthy();
+});
+
+test('a stored dev pane whose dev app exited is not restored', async () => {
+  window.localStorage.setItem(
+    'depot.panes.v1',
+    JSON.stringify([
+      { kind: 'terminal', id: 'dev-main', title: 'dev · main', session: 'dev-main' },
+    ]),
+  );
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: [session({ id: 'session-1' })],
+        dev_app: { session: 'dev-main', state: 'exited', port: null },
+      }),
+      side,
+    ),
+  );
+  await renderApp();
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+});
+
 test('offline shows the reconnect control and refetches on demand', async () => {
   eventsMock.status = 'offline';
   await renderApp();
@@ -518,6 +575,38 @@ test('the phone fallback shows the rail, then one pane with a back button', asyn
   fireEvent.click(screen.getByLabelText('Back to list'));
   expect(screen.getByLabelText('Select worktree main')).toBeTruthy();
   expect(screen.queryByTestId('terminal-pane')).toBeNull();
+});
+
+test('ending the session shown full-screen returns to the list, never another session', async () => {
+  phone.value = true;
+  mocks.closeSession.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({
+        name: 'main',
+        sessions: [
+          session({ id: 'a', tmux_session: 'tmux-a', created_at: '2026-08-03T09:00:00Z' }),
+          session({ id: 'b', tmux_session: 'tmux-b', created_at: '2026-08-03T12:00:00Z' }),
+        ],
+      }),
+    ),
+  );
+  await renderApp();
+
+  // open both, so the deck still holds one after the other ends
+  fireEvent.click(screen.getByLabelText('Open session codex 1 in main'));
+  fireEvent.click(screen.getByLabelText('Back to list'));
+  fireEvent.click(screen.getByLabelText('Open session codex 2 in main'));
+  expect(within(screen.getByTestId('terminal-pane')).getByText('codex 2 · main')).toBeTruthy();
+
+  fireEvent.click(screen.getByText('end session codex 2 · main'));
+  await waitFor(() => expect(mocks.closeSession).toHaveBeenCalledWith('b'));
+
+  // the remaining pane belongs to a different session — it must not be swapped in silently
+  await waitFor(() => expect(screen.getByLabelText('Select worktree main')).toBeTruthy());
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  confirm.mockRestore();
 });
 
 test('the phone fallback keeps the context bar actions reachable', async () => {
