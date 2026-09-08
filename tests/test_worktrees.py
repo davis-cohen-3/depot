@@ -301,3 +301,57 @@ def test_status_of_admits_exactly_what_discover_does(tmp_path: Path) -> None:
     assert status_of(project, project.worktree_root / "absent") is None
     assert status_of(project, project.repo) is None
     assert status_of(project, project.worktree_root / "feat" / ".git") is None
+
+
+def test_status_of_rejects_relative_traversal_without_help_from_its_caller(
+    tmp_path: Path,
+) -> None:
+    # `Path.parent` is lexical, so `worktree_root / ".."` still parents to worktree_root; when
+    # worktree_root sits inside a checkout that resolves to a real repo. The guard belongs here,
+    # not only in the route that happens to pre-filter the name today.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git("init", "-q", "-b", "main", str(repo))
+    git(
+        "-C",
+        str(repo),
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "i",
+        "--allow-empty",
+    )
+    nested_root = repo / "worktrees"
+    nested_root.mkdir()
+    project = Project("depot", repo, nested_root)
+
+    assert status_of(project, nested_root / "..") is None
+    assert status_of(project, nested_root / ".") is None
+    assert status_of(project, nested_root / "") is None
+
+
+def test_discover_sorts_and_skips_everything_that_is_not_a_git_checkout(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    for name in ("zebra", "alpha", "middle"):
+        git(
+            "-C",
+            str(project.repo),
+            "worktree",
+            "add",
+            str(project.worktree_root / name),
+            "-b",
+            name,
+        )
+    (project.worktree_root / "plain").mkdir()
+    (project.worktree_root / "link").symlink_to(project.worktree_root / "alpha")
+    (project.worktree_root / "loose-file").write_text("not a directory")
+
+    found = discover(project)
+
+    # Order must survive the thread pool, and only real checkouts may appear.
+    assert [item.name for item in found] == ["alpha", "middle", "zebra"]
+    assert all(item.project == "depot" for item in found)
