@@ -1,5 +1,5 @@
 import type { Pane } from '../usePanes.ts';
-import { TerminalPane } from './TerminalPane.tsx';
+import { TerminalPane, type PhoneChrome } from './TerminalPane.tsx';
 import { DiffPane } from './DiffPane.tsx';
 import { MarkdownPane } from './MarkdownPane.tsx';
 
@@ -9,9 +9,12 @@ interface PaneGridProps {
   endable: ReadonlySet<string>;
   onClose: (id: string) => void;
   onEndSession: (tmuxSession: string) => void;
+  // Set only for the phone's single full-screen pane: back navigation for every kind, plus the
+  // 56px header and key bar for a terminal.
+  phone?: PhoneChrome;
 }
 
-export function PaneGrid({ panes, endable, onClose, onEndSession }: PaneGridProps) {
+export function PaneGrid({ panes, endable, onClose, onEndSession, phone }: PaneGridProps) {
   return (
     <main className="grid" data-count={panes.length}>
       {panes.map((pane) => {
@@ -24,6 +27,7 @@ export function PaneGrid({ panes, endable, onClose, onEndSession }: PaneGridProp
               worktree={pane.worktree}
               title={pane.title}
               onClose={onClose}
+              onBack={phone?.onBack}
             />
           );
         }
@@ -36,6 +40,7 @@ export function PaneGrid({ panes, endable, onClose, onEndSession }: PaneGridProp
               worktree={pane.worktree}
               title={pane.title}
               onClose={onClose}
+              onBack={phone?.onBack}
             />
           );
         }
@@ -46,6 +51,7 @@ export function PaneGrid({ panes, endable, onClose, onEndSession }: PaneGridProp
             title={pane.title}
             onClose={onClose}
             onEndSession={endable.has(pane.session) ? () => onEndSession(pane.session) : undefined}
+            phone={phone}
           />
         );
       })}

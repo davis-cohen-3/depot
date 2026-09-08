@@ -36,4 +36,7 @@ The gate proves validity, not behavior — finishing work still requires running
 (`verify-before-done`): start `make daemon-dev`, exercise the actual flow in the cockpit
 (launch two sessions, create/trash a throwaway worktree, watch `/ws/events`), and check
 `uv run depot doctor`. The V1 walkthrough is create → inspect diff/file → dev app → guarded
-trash; archive, PR, and notification workflows are deferred.
+trash; archive, PR, and notification workflows are deferred. Run it at both widths: the desktop
+rail-and-stage above 720px, and the phone list → pane below it, where the walkthrough also
+covers the terminal key bar (esc, tab, sticky ctrl, arrows) — the key bar is client-only, so
+its evidence is the pty's own reaction, not the DOM.

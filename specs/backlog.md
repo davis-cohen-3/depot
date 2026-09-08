@@ -36,3 +36,8 @@ write-ups these came from (`docs/roadmap/`, removed 2026-07-22) live in git hist
   step is diffing `main`'s wired surface against the cutover's, not picking restore-vs-delete.
   Worth considering alongside it: a gate check for unreferenced production modules, which would
   have caught this automatically.
+
+- **Shell follow-ups (from the [shell rebuild](./shell-rebuild/README.md) epic).** Two pieces the
+  rebuild deliberately left out: a **file browser** — the daemon has no directory-listing endpoint,
+  so the file pane still takes a typed path; and **session titles** — sessions are named by their
+  launcher with an ordinal, with no way to rename one.

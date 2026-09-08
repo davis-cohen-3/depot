@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchDiff, type WorktreeDiff } from '../api.ts';
-import { CloseIcon, RefreshIcon } from './PaneIcons.tsx';
+import { BackIcon, CloseIcon, RefreshIcon } from './PaneIcons.tsx';
 
 interface DiffPaneProps {
   paneId: string;
@@ -8,11 +8,12 @@ interface DiffPaneProps {
   worktree: string;
   title: string;
   onClose: (id: string) => void;
+  onBack?: () => void;
 }
 
 const sign = (kind: string) => (kind === 'add' ? '+' : kind === 'del' ? '−' : ' ');
 
-export function DiffPane({ paneId, project, worktree, title, onClose }: DiffPaneProps) {
+export function DiffPane({ paneId, project, worktree, title, onClose, onBack }: DiffPaneProps) {
   const [diff, setDiff] = useState<WorktreeDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +34,12 @@ export function DiffPane({ paneId, project, worktree, title, onClose }: DiffPane
 
   return (
     <section className="pane">
-      <header className="pane-header">
+      <header className={onBack ? 'pane-header phone-pane-header' : 'pane-header'}>
+        {onBack ? (
+          <button className="phone-pane-back" aria-label="Back to list" onClick={onBack}>
+            <BackIcon />
+          </button>
+        ) : null}
         <span className="pane-title">{title}</span>
         {diff ? (
           <span className="pane-meta">
