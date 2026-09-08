@@ -11,8 +11,10 @@ from depot.worktrees import (
     add_worktree,
     create_worktree,
     discover,
+    parse_status_branch,
     remove_worktree,
     setup_env,
+    status_of,
     validate_branch_name,
 )
 
@@ -254,3 +256,48 @@ def test_archive_hook_prefers_recorded_dev_port_over_seed(tmp_path: Path) -> Non
     assert ok is True
     assert captured.read_text().strip() == "43999"
     assert 43999 != seed_port("depot", "feat")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("## main\n", ("main", False, 0, 0)),
+        ("## main...origin/main\n", ("main", False, 0, 0)),
+        ("## main...origin/main [ahead 2, behind 1]\n", ("main", False, 2, 1)),
+        ("## main...origin/main [ahead 3]\n", ("main", False, 3, 0)),
+        ("## main...origin/main [behind 4]\n", ("main", False, 0, 4)),
+        ("## feat/x...origin/feat/x [ahead 1]\n", ("feat/x", False, 1, 0)),
+        ("## HEAD (no branch)\n", ("HEAD", False, 0, 0)),
+        ("## No commits yet on main\n", ("main", False, 0, 0)),
+        ("## No commits yet on main\n?? a.txt\n", ("main", True, 0, 0)),
+        # git prints this when an unborn branch has upstream config set by hand.
+        ("## No commits yet on main...origin/main [gone]\n", ("main", False, 0, 0)),
+        ("## main...origin/main [gone]\n", ("main", False, 0, 0)),
+        ("## main\n?? untracked\n", ("main", True, 0, 0)),
+        ("## main\n M tracked.py\n", ("main", True, 0, 0)),
+        ("## main...origin/main [ahead 2, behind 1]\n?? u\n M t\n", ("main", True, 2, 1)),
+    ],
+)
+def test_parse_status_branch_covers_every_porcelain_header_form(
+    text: str, expected: tuple[str, bool, int, int]
+) -> None:
+    assert parse_status_branch(text) == expected
+
+
+def test_parse_status_branch_rejects_output_without_a_header() -> None:
+    assert parse_status_branch("") is None
+    assert parse_status_branch("fatal: not a git repository\n") is None
+
+
+def test_status_of_admits_exactly_what_discover_does(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    add_feat(project)
+    (project.worktree_root / "plain").mkdir()
+    (project.worktree_root / "link").symlink_to(project.worktree_root / "feat")
+
+    assert status_of(project, project.worktree_root / "feat") == discover(project)[0]
+    assert status_of(project, project.worktree_root / "plain") is None
+    assert status_of(project, project.worktree_root / "link") is None
+    assert status_of(project, project.worktree_root / "absent") is None
+    assert status_of(project, project.repo) is None
+    assert status_of(project, project.worktree_root / "feat" / ".git") is None

@@ -133,14 +133,21 @@ def test_start_dev_server_duplicate_name_reports_failure(socket: str, tmp_path: 
 # --- dev_server_status -------------------------------------------------------
 
 
+def _status_of(socket: str, project: str, worktree: str) -> dev_servers.DevServerStatus | None:
+    # The tree fetches both batches once and hands them down; mirror that here.
+    return dev_servers.dev_server_status(
+        socket, project, worktree, tmux.session_tags(socket), tmux.pane_states(socket)
+    )
+
+
 def test_dev_server_status_is_none_without_a_session(socket: str) -> None:
-    assert dev_servers.dev_server_status(socket, "melting-v1", "main", set()) is None
+    assert dev_servers.dev_server_status(socket, "melting-v1", "main", {}, {}) is None
 
 
 def test_dev_server_status_is_none_for_untagged_collision(socket: str) -> None:
     _new(socket, "dev-melting-v1--main")  # occupies the name but carries no @depot_dev tag
 
-    status = dev_servers.dev_server_status(socket, "melting-v1", "main", {"dev-melting-v1--main"})
+    status = _status_of(socket, "melting-v1", "main")
 
     assert status is None
 
@@ -154,7 +161,7 @@ def test_dev_server_status_reports_running_with_port(socket: str, tmp_path: Path
         port=43126,
     )
 
-    status = dev_servers.dev_server_status(socket, "melting-v1", "main", {session})
+    status = _status_of(socket, "melting-v1", "main")
 
     assert status == dev_servers.DevServerStatus(session=session, state="running", port=43126)
 
@@ -169,7 +176,7 @@ def test_dev_server_status_reports_crashed_after_exit(socket: str, tmp_path: Pat
     )
     _wait_dead(socket, session)
 
-    status = dev_servers.dev_server_status(socket, "melting-v1", "main", {session})
+    status = _status_of(socket, "melting-v1", "main")
 
     assert status is not None
     assert status.state == "crashed"

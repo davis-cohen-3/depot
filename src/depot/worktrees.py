@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,20 +32,47 @@ def _run(args: list[str], cwd: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _status(path: Path) -> Worktree | None:
-    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path)
-    if not branch:
+def parse_status_branch(text: str) -> tuple[str, bool, int, int] | None:
+    """`(branch, dirty, ahead, behind)` from `git status --porcelain=v1 --branch` output.
+
+    One git invocation replaces the four this used to need, which is the whole cost of the
+    tree: the header line carries branch and tracking state, and any further line means dirty.
+    """
+    lines = text.splitlines()
+    if not lines or not lines[0].startswith("## "):
         return None
-    dirty = bool(_run(["git", "status", "--porcelain"], path))
+    header = lines[0][3:]
+    dirty = any(line.strip() for line in lines[1:])
+    if header == "HEAD (no branch)":
+        return "HEAD", dirty, 0, 0
+    unborn = header.startswith("No commits yet on ")
+    if unborn:
+        # An unborn branch reports no counts, but it still prints "...<upstream> [gone]" when
+        # the tracking config was set by hand — so the suffix must be stripped here too.
+        header = header[len("No commits yet on ") :]
+    tracking, _, counts = header.partition(" [")
+    branch = tracking.split("...", 1)[0]
+    if unborn:
+        return branch, dirty, 0, 0
     ahead, behind = 0, 0
-    upstream = _run(["git", "rev-parse", "--abbrev-ref", "@{u}"], path)
-    if upstream:
-        counts = _run(["git", "rev-list", "--left-right", "--count", "@{u}...HEAD"], path)
-        if counts:
-            behind_str, ahead_str = counts.split()
-            ahead, behind = int(ahead_str), int(behind_str)
+    for entry in counts.rstrip("]").split(", "):
+        name, _, value = entry.partition(" ")
+        if not value.isdigit():
+            continue
+        if name == "ahead":
+            ahead = int(value)
+        elif name == "behind":
+            behind = int(value)
+    return branch, dirty, ahead, behind
+
+
+def _status(path: Path, project: str = "") -> Worktree | None:
+    parsed = parse_status_branch(_run(["git", "status", "--porcelain=v1", "--branch"], path))
+    if parsed is None:
+        return None
+    branch, dirty, ahead, behind = parsed
     return Worktree(
-        project="",
+        project=project,
         name=path.name,
         path=path,
         branch=branch,
@@ -54,27 +82,29 @@ def _status(path: Path) -> Worktree | None:
     )
 
 
+def status_of(project: Project, path: Path) -> Worktree | None:
+    """One worktree's status, admitting exactly what `discover` would: a real directory
+    (not a symlink) under the project's root that is a git checkout."""
+    if path.parent != project.worktree_root or not path.is_dir() or path.is_symlink():
+        return None
+    return _status(path, project.name)
+
+
 def discover(project: Project) -> list[Worktree]:
     if not project.worktree_root.exists():
         return []
-    result: list[Worktree] = []
-    for entry in sorted(project.worktree_root.iterdir()):
-        if not entry.is_dir() or entry.is_symlink():
-            continue
-        worktree = _status(entry)
-        if worktree is not None:
-            result.append(
-                Worktree(
-                    project=project.name,
-                    name=worktree.name,
-                    path=worktree.path,
-                    branch=worktree.branch,
-                    dirty=worktree.dirty,
-                    ahead=worktree.ahead,
-                    behind=worktree.behind,
-                )
-            )
-    return result
+    entries = [
+        entry
+        for entry in sorted(project.worktree_root.iterdir())
+        if entry.is_dir() and not entry.is_symlink()
+    ]
+    if not entries:
+        return []
+    # Each status is an independent subprocess round-trip, so a serial loop made the tree cost
+    # grow linearly with the worktree count. Bounded so a large root cannot fork-bomb the box.
+    with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
+        statuses = pool.map(lambda entry: _status(entry, project.name), entries)
+    return [worktree for worktree in statuses if worktree is not None]
 
 
 def validate_branch_name(worktree_root: Path, name: str) -> tuple[bool, str]:

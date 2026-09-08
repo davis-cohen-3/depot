@@ -214,7 +214,12 @@ def create_app(
         return project
 
     def worktree_or_404(project: Project, name: str) -> worktrees.Worktree:
-        worktree = next((item for item in worktrees.discover(project) if item.name == name), None)
+        # Status the one path instead of discovering the whole root: every mutating route runs
+        # this, and a full discovery is the tree's cost paid again to answer a single lookup.
+        # The guards below admit exactly what discover() would have.
+        worktree = None
+        if name and "/" not in name and "\\" not in name and name not in (".", ".."):
+            worktree = worktrees.status_of(project, project.worktree_root / name)
         if worktree is None:
             raise HTTPException(404, f"unknown worktree {name!r}")
         return worktree

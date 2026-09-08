@@ -40,6 +40,41 @@ class SessionTags:
     session_id: str | None
     kind: SessionKind | None
     legacy_id: str | None
+    dev: str | None = None
+
+
+def _pane_fields(dead_str: str, status_str: str, command: str, start_command: str) -> PaneState:
+    dead = dead_str == "1"
+    exit_status = int(status_str) if dead and status_str.strip() else None
+    if not dead and command in _SHELL_COMMANDS and start_command:
+        command = start_command
+    return PaneState(dead=dead, exit_status=exit_status, command=command)
+
+
+def pane_states(socket: str) -> dict[str, PaneState]:
+    """Every session's pane state from ONE tmux call, keyed by session name.
+
+    `build_tree` used to spend a `display-message` round-trip per session and per dev app.
+    Only the active pane of the current window is kept, so a row here means exactly what the
+    single-session `pane_state` lookup would have returned.
+    """
+    result = _run(
+        socket,
+        "list-panes",
+        "-a",
+        "-F",
+        "#{session_name}\t#{window_active}\t#{pane_active}\t#{pane_dead}\t"
+        "#{pane_dead_status}\t#{pane_current_command}\t#{pane_start_command}",
+    )
+    if result.returncode != 0:
+        return {}
+    out: dict[str, PaneState] = {}
+    for line in result.stdout.splitlines():
+        values = line.split("\t", 6)
+        if len(values) != 7 or values[1] != "1" or values[2] != "1":
+            continue
+        out[values[0]] = _pane_fields(values[3], values[4], values[5], values[6])
+    return out
 
 
 def pane_state(socket: str, session: str) -> PaneState | None:
@@ -54,12 +89,7 @@ def pane_state(socket: str, session: str) -> PaneState | None:
     # A live server with no matching session returns rc=0 and empty output, not an error.
     if result.returncode != 0 or not result.stdout.strip():
         return None
-    dead_str, status_str, command, start_command = result.stdout.rstrip("\n").split("\t", 3)
-    dead = dead_str == "1"
-    exit_status = int(status_str) if dead and status_str.strip() else None
-    if not dead and command in _SHELL_COMMANDS and start_command:
-        command = start_command
-    return PaneState(dead=dead, exit_status=exit_status, command=command)
+    return _pane_fields(*result.stdout.rstrip("\n").split("\t", 3))
 
 
 def server_alive(socket: str) -> bool:
@@ -162,21 +192,23 @@ def session_tags(socket: str) -> dict[str, SessionTags]:
         socket,
         "list-sessions",
         "-F",
-        f"#{{session_name}}\t#{{{SESSION_TAG}}}\t#{{{KIND_TAG}}}\t#{{@depot_chat_id}}",
+        f"#{{session_name}}\t#{{{SESSION_TAG}}}\t#{{{KIND_TAG}}}\t#{{@depot_chat_id}}"
+        f"\t#{{{DEV_TAG}}}",
     )
     if result.returncode != 0:
         return {}
     out: dict[str, SessionTags] = {}
     for line in result.stdout.splitlines():
         # maxsplit keeps a tab inside the last field from discarding the whole line
-        values = line.split("\t", 3)
-        if len(values) != 4:
+        values = line.split("\t", 4)
+        if len(values) != 5:
             continue
         name = values[0]
         out[name] = SessionTags(
             session_id=values[1] or None,
             kind=coerce_kind(values[2]),
             legacy_id=values[3] or None,
+            dev=values[4] or None,
         )
     return out
 
