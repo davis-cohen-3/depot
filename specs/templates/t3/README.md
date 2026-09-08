@@ -13,10 +13,10 @@ because it spans a migration, a new worker, and a limiter rewrite — too much f
 the pieces must land in order.
 
 ## Shared context (linked ONCE here; sub-specs point back, never restate)
-- `agent_docs/architecture.md#webhooks` — current sender shape
+- `docs/architecture.md#webhooks` — current sender shape
 - `src/webhooks/sender.py` — `WebhookSender.send()`, today's synchronous dispatch
 - `src/webhooks/events.py` — the event-emission pattern to mirror
-- ADR `agent_docs/adr/0007-durable-webhooks.md` — why a DB-backed queue over a broker
+- ADR `docs/adrs/0007-durable-webhooks.md` — why a DB-backed queue over a broker
 
 ## Tasks (ordered; each is ONE build run)
 | #  | Sub-spec                          | Deps | Hotspots      | Status |
@@ -40,6 +40,6 @@ mergeable and verifiable on its own.
 - The per-host cap semantics from the T2 work are preserved — 03 changes only *where the state
   lives* (shared store), not the policy.
 
-## Binding a build run to a sub-spec
-Each run sets its pointer to the specific sub-spec, not this index:
-`echo specs/<epic>/01-queue-table.md > .claude/active-spec` (see ../../README.md).
+## Pointing a build run at a sub-spec
+Each run records the specific sub-spec, not this index, in its own worktree's
+`.workspace/MISSION.md` — `spec: specs/<epic>/01-queue-table.md` (see ../../README.md).

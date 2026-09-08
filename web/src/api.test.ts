@@ -119,7 +119,7 @@ test('session close, dev lifecycle, diff, and file reads use operational endpoin
   await startDevApp('depot', 'main');
   await stopDevApp('depot', 'main');
   await fetchDiff('depot', 'main');
-  await fetchFile('depot', 'main', '.workspace/notes.md');
+  await fetchFile('depot', 'main', 'docs/notes.md');
 
   expect(fetch).toHaveBeenNthCalledWith(1, '/api/sessions/session%2F1/close', {
     method: 'POST',
@@ -133,8 +133,5 @@ test('session close, dev lifecycle, diff, and file reads use operational endpoin
     body: undefined,
   });
   expect(fetch).toHaveBeenNthCalledWith(4, '/api/worktrees/depot/main/diff');
-  expect(fetch).toHaveBeenNthCalledWith(
-    5,
-    '/api/worktrees/depot/main/file?path=.workspace%2Fnotes.md',
-  );
+  expect(fetch).toHaveBeenNthCalledWith(5, '/api/worktrees/depot/main/file?path=docs%2Fnotes.md');
 });

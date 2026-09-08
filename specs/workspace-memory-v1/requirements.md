@@ -97,7 +97,7 @@ worktree, identified by an opaque stable `workspace_id` shared with operational 
 **Acceptance:**
 
 - Workspace creation requires a nonempty title and objective and creates only
-  `.workspace/workspace.md` initially.
+  the v1 `workspace.md` manifest initially.
 - `workspace.md` uses the settled identity/lifecycle frontmatter and fixed orientation sections.
 - Optional scoping/spec/history/artifact paths appear only through their bounded workflow.
 - `.workspace/` is excluded from Git without requiring every project to commit a `.gitignore`

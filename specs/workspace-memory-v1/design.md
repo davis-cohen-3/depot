@@ -444,7 +444,7 @@ editing and then checkpoint their paths. The only filesystem promotion service i
 promotion. It validates all three documents, no open questions, requirement coverage, stable task
 IDs, plan readiness, destination confinement/trackability/absence, and relative internal links.
 The journal installs the target, replaces map active pointers through the supplied checkpoint, and
-removes `.workspace/spec/` after the map commit point. It never invokes Git publication.
+removes the v1 `spec/` directory after the map commit point. It never invokes Git publication.
 
 ### Migration and compatibility
 

@@ -1,0 +1,27 @@
+# pristine hashes of harness-managed entries — written by adopt-harness/copy.sh
+# verify: grep -v "^#\|^omitted" .agents/MANIFEST | shasum -c
+59c1c094bdc6bf80383b60445bd886313aee3d7d3e8da59ec692cc684a6f6672  .agents/briefs/researcher.md
+6561316af2393d27b85d8c06dffa099b298fde57667e196ac6033a43cff7015d  .agents/briefs/reviewer-security.md
+6aba0b1ee01d23d2610a041700168e4bb3e281d1f537dcaab691d677a9f1f52d  .agents/briefs/reviewer.md
+0c57652818fdf3b059c21be652d03e366b780111819e8947490d707081c71b9a  .agents/briefs/scout.md
+a8c66fabfade6c29743a592f18b09abd179102904a786bb47b03afdfdc6377ef  .agents/hooks/block-dangerous-bash.sh
+c7013b73f7114dcb91f510d85e90880b5a32e3cde337ba909c9dedafe51392f5  .agents/hooks/block-default-branch-commit.sh
+bd778b41708dbb075aa4c78d3f4aac5fe407401fee9198b479b8bdba80a52c7a  .agents/hooks/collab-reminders.sh
+87bc9663a10f0672b058d6fb0ad00e369c2b8daa15013c6de2346ba6aa41745e  .agents/hooks/ensure-workspace.sh
+ce09e2ce8cd0915d7449bd8fcbd66f795ee1d10a0d550dcdf8e88c3304ee217b  .agents/hooks/flag-comment-bloat.sh
+3c563084f46e3c9618180bd78eadc82d7eb9b70e0ae3802d9abebd2739477ea9  .agents/hooks/protect-secrets.sh
+9ed7103515ff1ad11b26789a5967f1ada81e0e2e20626212c18f9f49cd4cc5fe  .agents/hooks/route-worktree.sh
+71f2eab6bf8068a2861dc049d0b13c97a5e48426fa76e0b107a8ac04e374cdb7  .agents/hooks/spec-session-orient.sh
+c507e3da2ee1600fd5f0e83970d4a41efbe020e0396616e44edc97f9efb806cc  .codex/agents/researcher.toml
+26ca6dacfe0216eae1fd80b520f11db7ad8038bfc63e495a725ea0dec4b9420c  .codex/agents/reviewer-security.toml
+0e97beb941f002945cb28b6d25a0f8765229e34df5512b5df1413a7bd6cdbbe2  .codex/agents/reviewer.toml
+74c96a0724d39e55f1e4cb60bc34afb0ff0af5f09e142c7b16457141133a63fd  .codex/agents/scout.toml
+d50ab802e715052ee0a97a7a693e62cd3199e7b9fec70983e89a50238ac904dd  Makefile
+be377ff5ebc0505fa8a71c64c5fb3048bf06e8c51f3003b6fbdb251a5bbaff8d  make/gate.example-python.mk
+2481da71fb0aaa690ebdbda87b36f4722d16fa3ba09047fe7dd1e26090ddc479  make/gate.example-ts.mk
+7ea6ae442078a98ffab5d46d8a2a97fdee7720a49193c99db7a81a82359105a5  specs/templates/t1/spec.md
+4e6cf6859d86a8c7f926c505f4b64d05468dcc480a6a33635f73dc160a3e79f9  specs/templates/t2/spec.md
+b78ad3efe88370fc7914c9e68e470e0e4dade35135cf2d49cb86da8ca4c9c546  specs/templates/t3/01-queue-table.md
+f3c07fcff6bd7a3871826da8727287623bf46ec1f10982f1c1116bbb514f96fb  specs/templates/t3/02-worker.md
+6aa0a46e4540abcf127580bbd8f3a24dddb1bcbb2aedbdeba645caf6c230ab5c  specs/templates/t3/03-retry-dlq.md
+93e6764b259dd83d82be5541bb44661e5e37b771f311fb75eb6ebeff9f8f8df5  specs/templates/t3/README.md

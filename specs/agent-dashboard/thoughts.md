@@ -79,7 +79,7 @@
   never starts either an agent CLI or model server.
 - DECISION (workspace identity reconciliation, Davis, 2026-07-19) — use **safe automatic
   registration with explicit destructive repair**. Identity is minted once: when valid
-  `.workspace/workspace.md` exists, its durable ID is authoritative; a registry-only legacy
+  the v1 `workspace.md` manifest exists, its durable ID is authoritative; a registry-only legacy
   workspace reuses its operational ID when memory is initialized; new creation writes one ID to
   both layers. A valid unregistered map may be registered automatically at a workspace boundary,
   but any map/registry mismatch or duplicate live filesystem ID fails closed and blocks chat

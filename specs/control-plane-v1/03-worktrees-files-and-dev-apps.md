@@ -29,7 +29,7 @@ and persistent dev applications work without semantic workspace identity or proj
    after all guards pass. Do not snapshot `.workspace/`, write tombstones, retire semantic IDs, or
    run an archive hook. Reversible archive/unarchive is not implemented.
 4. Keep the read-only diff parser, worktree-root confinement, symlink rejection, and Markdown/plain
-   text artifact reader. Optional `.workspace/mission.md`, `thoughts.md`, `plan.md`, or arbitrary
+   text artifact reader. Optional v1 `mission.md`, `thoughts.md`, `plan.md`, or arbitrary
    history files are ordinary paths: show them when explicitly requested, hide them when absent,
    and never validate their names or headings.
 5. Keep `dev_cmd`, deterministic `DEPOT_PORT`, `single_instance`, the `@depot_dev` tag, and tmux
