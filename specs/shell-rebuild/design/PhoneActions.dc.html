@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0a0b0d; }
+    a { color: #3ecfb2; } a:hover { color: #5ae0c4; }
+    ::selection { background: rgba(62, 207, 178, 0.3); }
+    .mono { font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace; }
+    .sans { font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  </style>
+</helmet>
+
+<div class="sans" style="position: relative; width: 390px; height: 844px; display: flex; flex-direction: column; overflow: hidden; background: #0a0b0d; color: #e7e9ec; font-size: 14px; line-height: 1.5;">
+
+  <!-- the list, dimmed behind the sheet -->
+  <div style="display: flex; flex-direction: column; flex-grow: 1; min-height: 0; opacity: 0.35;">
+    <header style="display: flex; align-items: center; gap: 9px; flex: 0 0 56px; height: 56px; padding: 4px 8px 0 16px; background: rgba(17, 19, 24, 0.96); border-bottom: 1px solid rgba(255, 255, 255, 0.09);">
+      <span style="display: inline-block; width: 8px; height: 8px; background: #3ecfb2; border-radius: 2px;"></span>
+      <span class="mono" style="color: #e7e9ec; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;">Depot</span>
+    </header>
+    <div style="display: flex; flex-direction: column; gap: 8px; padding: 14px 12px;">
+      <div style="display: flex; align-items: center; min-height: 32px; padding: 0 4px;">
+        <span style="color: #e7e9ec; font-size: 14px; font-weight: 500;">melting-v2</span>
+        <span class="mono" style="margin-left: 8px; color: #5f6570; font-size: 10.5px;">3 worktrees</span>
+      </div>
+      <article style="display: flex; flex-direction: column; background: #111318; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px;">
+        <div style="display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 4px 6px 14px;">
+          <div style="display: flex; flex-direction: column; gap: 1px;">
+            <span style="color: #e7e9ec; font-size: 15px; font-weight: 600; line-height: 1.3;">cape-town</span>
+            <span class="mono" style="color: #5f6570; font-size: 10.5px;">davis/cape-town</span>
+          </div>
+          <span style="flex-grow: 1;"></span>
+          <span style="display: inline-block; width: 6px; height: 6px; background: #e2a347; border-radius: 50%;"></span>
+          <span class="mono" style="padding: 2px 6px; color: #3ecfb2; background: rgba(62, 207, 178, 0.06); border: 1px solid rgba(62, 207, 178, 0.22); border-radius: 5px; font-size: 10px; line-height: 1.3;">:43377</span>
+          <span style="width: 44px;"></span>
+        </div>
+        <div class="mono" style="display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; color: #e7e9ec; border-top: 1px solid rgba(255, 255, 255, 0.09); font-size: 12.5px;">
+          <span style="display: inline-block; width: 7px; height: 7px; background: #3ecfb2; border-radius: 50%;"></span><span>claude 1</span>
+        </div>
+        <div class="mono" style="display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; color: #9aa0a8; border-top: 1px solid rgba(255, 255, 255, 0.06); font-size: 12.5px;">
+          <span style="display: inline-block; width: 7px; height: 7px; background: #5f6570; border-radius: 50%;"></span><span>claude 2</span>
+        </div>
+      </article>
+    </div>
+  </div>
+
+  <!-- bottom sheet: every action for one worktree, in one place -->
+  <div style="position: absolute; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; gap: 18px; padding: 10px 16px 28px; background: #111318; border: 1px solid rgba(255, 255, 255, 0.15); border-bottom: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.45);">
+    <div style="align-self: center; width: 36px; height: 4px; background: rgba(255, 255, 255, 0.15); border-radius: 2px;"></div>
+
+    <div style="display: flex; flex-direction: column; gap: 2px;">
+      <span style="color: #e7e9ec; font-size: 17px; font-weight: 600; line-height: 1.3;">cape-town</span>
+      <span class="mono" style="color: #5f6570; font-size: 10.5px;">melting-v2 · davis/cape-town</span>
+      <span class="mono" style="color: #e2a347; font-size: 10.5px;">uncommitted changes</span>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <span class="mono" style="color: #5f6570; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;">Launch</span>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;">
+        <button class="sans" style="min-height: 44px; color: #06120f; background: #3ecfb2; border: 0; border-radius: 7px; font-size: 14px; font-weight: 650; cursor: pointer;">claude</button>
+        <button class="sans" style="min-height: 44px; color: #e7e9ec; background: #15171d; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; font-size: 14px; font-weight: 500; cursor: pointer;">codex</button>
+        <button class="sans" style="min-height: 44px; color: #e7e9ec; background: #15171d; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; font-size: 14px; font-weight: 500; cursor: pointer;">shell</button>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <span class="mono" style="color: #5f6570; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;">Dev app</span>
+      <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 0 0 12px; background: #0d0f13; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 7px;">
+        <span style="display: inline-block; width: 7px; height: 7px; background: #3ecfb2; border-radius: 50%;"></span>
+        <span class="mono" style="color: #e7e9ec; font-size: 12.5px;">running on :43377</span>
+        <span style="flex-grow: 1;"></span>
+        <button class="sans" style="min-height: 44px; padding: 0 16px; color: #9aa0a8; background: transparent; border: 0; border-left: 1px solid rgba(255, 255, 255, 0.09); font-size: 14px; cursor: pointer;">Stop</button>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <span class="mono" style="color: #5f6570; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;">Open</span>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;">
+        <button class="sans" style="min-height: 44px; color: #e7e9ec; background: #15171d; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; font-size: 14px; cursor: pointer;">Diff</button>
+        <button class="sans" style="min-height: 44px; color: #e7e9ec; background: #15171d; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; font-size: 14px; cursor: pointer;">File</button>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <span class="mono" style="color: #5f6570; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;">Worktree</span>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;">
+        <button class="sans" style="min-height: 44px; color: #9aa0a8; background: transparent; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; font-size: 14px; cursor: pointer;">New worktree</button>
+        <button class="sans" style="min-height: 44px; color: #e5566a; background: transparent; border: 1px solid rgba(229, 86, 106, 0.35); border-radius: 7px; font-size: 14px; cursor: pointer;">Trash cape-town</button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>
