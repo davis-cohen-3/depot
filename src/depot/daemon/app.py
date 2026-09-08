@@ -407,11 +407,19 @@ def create_app(
                     ),
                 )
             manifest = store()
-            for session in manifest.sessions_for(project, worktree):
-                kill_owned_session(session)
-            ok, message = worktrees.remove_worktree(
+            # The hook is the ONLY step allowed to abort, and it runs first — on a worktree
+            # that is still intact, with its agents still running. An abort must cost the
+            # operator nothing.
+            ok, message = worktrees.run_archive_hook(
                 configured, target, dev_port=manifest.last_dev_port(project, worktree)
             )
+            if not ok:
+                raise HTTPException(502, f"trash aborted: {message}")
+            # Kill before the force-remove (the recorded 2026-07-12 decision said after): an
+            # agent must not be writing into a directory git is deleting out from under it.
+            for session in manifest.sessions_for(project, worktree):
+                kill_owned_session(session)
+            ok, message = worktrees.force_remove_worktree(configured, target)
             if not ok:
                 raise HTTPException(502, f"trash aborted: {message}")
             manifest.delete_sessions_for(project, worktree)
