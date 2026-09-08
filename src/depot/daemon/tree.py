@@ -66,7 +66,9 @@ class Tree:
 
 
 def _session_projection_for_socket(
-    session: Session, socket: str, tags: dict[str, tmux.SessionTags]
+    session: Session,
+    tags: dict[str, tmux.SessionTags],
+    panes: dict[str, tmux.PaneState],
 ) -> SessionNode:
     session_name = next(
         (
@@ -78,7 +80,7 @@ def _session_projection_for_socket(
     )
     if session_name is None:
         return SessionNode(**asdict(session), live=False, state="missing")
-    pane = tmux.pane_state(socket, session_name)
+    pane = panes.get(session_name)
     return SessionNode(
         **asdict(replace(session, tmux_session=session_name)),
         live=True,
@@ -106,9 +108,13 @@ def _ephemeral_session(
 
 
 def _dev_projection(
-    socket: str, project: Project, worktree: str, session_names: set[str]
+    socket: str,
+    project: Project,
+    worktree: str,
+    tags: dict[str, tmux.SessionTags],
+    panes: dict[str, tmux.PaneState],
 ) -> DevApp | None:
-    status = dev_servers.dev_server_status(socket, project.name, worktree, session_names)
+    status = dev_servers.dev_server_status(socket, project.name, worktree, tags, panes)
     if status is None:
         return None
     return DevApp(
@@ -126,11 +132,11 @@ def build_tree(
 ) -> Tree:
     now = datetime.now(timezone.utc).isoformat()
     tags = tmux.session_tags(socket)
-    session_names = set(tags)
+    panes = tmux.pane_states(socket)
     sessions = store.open_sessions()
     known_ids = {session.id for session in sessions}
     projected_sessions = {
-        session.id: _session_projection_for_socket(session, socket, tags) for session in sessions
+        session.id: _session_projection_for_socket(session, tags, panes) for session in sessions
     }
     unassigned: list[SessionNode] = []
     represented_unassigned: set[str] = set()
@@ -175,7 +181,7 @@ def build_tree(
                     behind=worktree.behind,
                     missing=False,
                     sessions=attached,
-                    dev_app=_dev_projection(socket, project, worktree.name, session_names),
+                    dev_app=_dev_projection(socket, project, worktree.name, tags, panes),
                 )
             )
         missing_names = sorted(

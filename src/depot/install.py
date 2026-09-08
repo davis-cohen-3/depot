@@ -40,6 +40,38 @@ def _bootstrap_launch_agent(
     )
 
 
+def launch_agent_path(home: Path) -> Path:
+    return home / "Library" / "LaunchAgents" / "com.depot.daemon.plist"
+
+
+def read_launch_agent_environment(home: Path) -> dict[str, str]:
+    """The installed daemon's `EnvironmentVariables`, or `{}` when there is nothing to read.
+
+    The machine-specific Tailscale identity lives only here once `serve-setup` has written it,
+    so this is how a process outside launchd (a reinstall, `depot doctor`) learns it.
+    """
+    plist_path = launch_agent_path(home)
+    if not plist_path.is_file():
+        return {}
+    try:
+        installed = plistlib.loads(plist_path.read_bytes())
+    except (plistlib.InvalidFileException, ValueError, OSError):
+        return {}
+    # A hand-edited plist can parse fine and still be the wrong shape. This reader is the
+    # only thing between that file and `depot doctor`, so it stays total: no shape reaches
+    # a caller as an exception.
+    if not isinstance(installed, dict):
+        return {}
+    environment = installed.get("EnvironmentVariables")
+    if not isinstance(environment, dict):
+        return {}
+    return {
+        str(key): str(value)
+        for key, value in environment.items()
+        if isinstance(value, (str, int, float))
+    }
+
+
 def render_launch_agent(
     *,
     project_root: Path,
@@ -103,17 +135,10 @@ def install_launch_agent(
     state_dir = home / ".local" / "state" / "depot"
     launch_agents.mkdir(parents=True, exist_ok=True)
     state_dir.mkdir(parents=True, exist_ok=True)
-    plist_path = launch_agents / "com.depot.daemon.plist"
-    ts_host = None
-    ts_owner_login = None
-    if plist_path.exists():
-        try:
-            installed = plistlib.loads(plist_path.read_bytes())
-            environment = installed.get("EnvironmentVariables") or {}
-            ts_host = environment.get("DEPOT_TS_HOST")
-            ts_owner_login = environment.get("DEPOT_TS_OWNER_LOGIN")
-        except plistlib.InvalidFileException:
-            pass
+    plist_path = launch_agent_path(home)
+    installed = read_launch_agent_environment(home)
+    ts_host = installed.get("DEPOT_TS_HOST")
+    ts_owner_login = installed.get("DEPOT_TS_OWNER_LOGIN")
     rendered = render_launch_agent(
         project_root=project_root,
         uv_path=uv_path,

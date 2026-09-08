@@ -29,7 +29,7 @@ from depot.daemon.launch import launch_session
 from depot.daemon.middleware import OriginHostGuard, TailscaleIdentityGuard
 from depot.daemon.reconcile import reconcile
 from depot.daemon.store import Session, Store
-from depot.daemon.tree import SessionNode, Tree, build_tree
+from depot.daemon.tree import SessionNode, SessionState, Tree, build_tree
 from depot.ports import allocate_port
 from depot.project_registry import (
     AddProjectInput,
@@ -214,7 +214,12 @@ def create_app(
         return project
 
     def worktree_or_404(project: Project, name: str) -> worktrees.Worktree:
-        worktree = next((item for item in worktrees.discover(project) if item.name == name), None)
+        # Status the one path instead of discovering the whole root: every mutating route runs
+        # this, and a full discovery is the tree's cost paid again to answer a single lookup.
+        # The guards below admit exactly what discover() would have.
+        worktree = None
+        if name and "/" not in name and "\\" not in name and name not in (".", ".."):
+            worktree = worktrees.status_of(project, project.worktree_root / name)
         if worktree is None:
             raise HTTPException(404, f"unknown worktree {name!r}")
         return worktree
@@ -276,7 +281,7 @@ def create_app(
 
     @app.post("/api/sessions", status_code=201)
     async def launch(body: LaunchRequest) -> SessionNode:
-        def blocking() -> Session:
+        def blocking() -> tuple[Session, SessionState]:
             project = project_or_404(body.project)
             worktree = worktree_or_404(project, body.worktree)
             launcher = load_launchers(registry_path).get(body.launcher)
@@ -294,12 +299,16 @@ def create_app(
             )
             if session is None:
                 raise HTTPException(502, f"launch failed: {error}")
-            return session
+            # A command that dies on startup leaves a retained dead pane, not a live one.
+            # Report what the pane actually is, still under the lock, so the cockpit shows
+            # the failure instead of a phantom.
+            pane = tmux.pane_state(env.socket, session.tmux_session)
+            return session, "exited" if pane is not None and pane.dead else "live"
 
         async with lock_for(worktree_locks, body.project, body.worktree):
-            session = await asyncio.to_thread(blocking)
+            session, state = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
-        return SessionNode(**asdict(session), live=True, state="live")
+        return SessionNode(**asdict(session), live=True, state=state)
 
     @app.post("/api/sessions/{session_id}/close")
     async def close_session(session_id: str) -> Ok:
@@ -403,11 +412,19 @@ def create_app(
                     ),
                 )
             manifest = store()
-            for session in manifest.sessions_for(project, worktree):
-                kill_owned_session(session)
-            ok, message = worktrees.remove_worktree(
+            # The hook is the ONLY step allowed to abort, and it runs first — on a worktree
+            # that is still intact, with its agents still running. An abort must cost the
+            # operator nothing.
+            ok, message = worktrees.run_archive_hook(
                 configured, target, dev_port=manifest.last_dev_port(project, worktree)
             )
+            if not ok:
+                raise HTTPException(502, f"trash aborted: {message}")
+            # Kill before the force-remove (the recorded 2026-07-12 decision said after): an
+            # agent must not be writing into a directory git is deleting out from under it.
+            for session in manifest.sessions_for(project, worktree):
+                kill_owned_session(session)
+            ok, message = worktrees.force_remove_worktree(configured, target)
             if not ok:
                 raise HTTPException(502, f"trash aborted: {message}")
             manifest.delete_sessions_for(project, worktree)

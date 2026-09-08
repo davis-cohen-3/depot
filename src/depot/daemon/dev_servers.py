@@ -8,7 +8,7 @@ re-attaches through the same bridge as sessions. One dev session per (project, w
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Collection, Literal
+from typing import Literal, Mapping
 
 from depot.config import Project
 from depot.daemon import tmux
@@ -82,15 +82,24 @@ def start_dev_server(
 
 
 def dev_server_status(
-    socket: str, project: str, worktree: str, session_names: Collection[str]
+    socket: str,
+    project: str,
+    worktree: str,
+    tags: Mapping[str, tmux.SessionTags],
+    panes: Mapping[str, tmux.PaneState],
 ) -> DevServerStatus | None:
-    """A worktree's dev server for the tree, or None when there is none to attach to."""
+    """A worktree's dev server for the tree, or None when there is none to attach to.
+
+    `tags` and `panes` are the socket-wide batches the tree already fetched, so a worktree
+    costs one `show-environment` here rather than three round-trips.
+    """
     session = tmux.dev_session_name(project, worktree)
-    if session not in session_names:
+    tag = tags.get(session)
+    if tag is None:
         return None
-    if tmux.get_session_option(socket, session, tmux.DEV_TAG) is None:
+    if tag.dev is None:
         return None  # untagged collision: the bridge would refuse it, so don't advertise it
-    state = tmux.pane_state(socket, session)
+    state = panes.get(session)
     value = tmux.session_env_var(socket, session, DEPOT_PORT)
     return DevServerStatus(
         session=session,

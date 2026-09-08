@@ -5,7 +5,12 @@ import subprocess
 from pathlib import Path
 
 from depot.cli import run
-from depot.install import InstallResult, install_launch_agent, render_launch_agent
+from depot.install import (
+    InstallResult,
+    install_launch_agent,
+    read_launch_agent_environment,
+    render_launch_agent,
+)
 
 
 def test_launch_agent_is_rendered_from_current_machine_paths(tmp_path: Path) -> None:
@@ -342,3 +347,55 @@ def test_make_install_is_one_explicit_setup_workflow() -> None:
     command_lines = [line.strip().lower() for line in commands.splitlines()]
     assert not any(line == "claude" or line.startswith("claude ") for line in command_lines)
     assert not any(line == "codex" or line.startswith("codex ") for line in command_lines)
+
+
+def test_launch_agent_environment_round_trips_the_rendered_plist(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    plist_path = home / "Library" / "LaunchAgents" / "com.depot.daemon.plist"
+    plist_path.parent.mkdir(parents=True)
+    plist_path.write_bytes(
+        render_launch_agent(
+            project_root=tmp_path,
+            uv_path=tmp_path / "uv",
+            home=home,
+            path_value="/usr/bin:/bin",
+            ts_host="mac.tail1234.ts.net",
+            ts_owner_login="owner@example.com",
+        )
+    )
+
+    environment = read_launch_agent_environment(home)
+
+    assert environment["DEPOT_TS_HOST"] == "mac.tail1234.ts.net"
+    assert environment["DEPOT_TS_OWNER_LOGIN"] == "owner@example.com"
+    assert environment["DEPOT_ENV"] == "prod"
+
+
+def test_launch_agent_environment_is_empty_when_absent_or_unreadable(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+
+    assert read_launch_agent_environment(home) == {}
+
+    plist_path = home / "Library" / "LaunchAgents" / "com.depot.daemon.plist"
+    plist_path.parent.mkdir(parents=True)
+    plist_path.write_bytes(b"this is not a plist")
+
+    assert read_launch_agent_environment(home) == {}
+
+
+def test_launch_agent_environment_is_empty_for_a_valid_plist_of_the_wrong_shape(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    plist_path = home / "Library" / "LaunchAgents" / "com.depot.daemon.plist"
+    plist_path.parent.mkdir(parents=True)
+
+    for payload in (
+        ["not", "a", "dict"],
+        {"EnvironmentVariables": ["not", "a", "dict"]},
+        {"EnvironmentVariables": "nope"},
+        {"EnvironmentVariables": {"DEPOT_TS_HOST": ["nested"]}},
+    ):
+        plist_path.write_bytes(plistlib.dumps(payload))
+
+        assert read_launch_agent_environment(home) == {}

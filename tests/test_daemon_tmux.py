@@ -136,3 +136,51 @@ def test_dev_session_helpers_use_reserved_tagged_namespace(socket: str) -> None:
     assert tmux.dev_session_live(socket, "depot", "main") is False
     new(socket, "dev-depot--main")
     assert tmux.dev_session_live(socket, "depot", "main") is True
+
+
+def test_ensure_server_makes_remain_on_exit_the_global_default(socket: str) -> None:
+    tmux.ensure_server(socket)
+
+    new(socket, "instant", "sh -c 'exit 3'")
+
+    for _ in range(100):
+        state = tmux.pane_state(socket, "instant")
+        if state is not None and state.dead:
+            break
+        subprocess.run(["sleep", "0.02"])
+    assert tmux.has_session(socket, "instant") is True
+    dead = tmux.pane_state(socket, "instant")
+    assert dead is not None and dead.dead and dead.exit_status == 3
+
+
+def test_pane_states_batches_every_session_including_dead_panes(socket: str) -> None:
+    tmux.ensure_server(socket)
+    new(socket, "alive", "sleep 30")
+    new(socket, "gone", "sh -c 'exit 3'")
+    subprocess.run(["tmux", "-L", socket, "new-window", "-t", "alive", "sleep 30"], check=True)
+    for _ in range(100):
+        if (tmux.pane_states(socket).get("gone") or tmux.PaneState(False, None, "")).dead:
+            break
+        subprocess.run(["sleep", "0.02"])
+
+    states = tmux.pane_states(socket)
+
+    assert set(states) == {"alive", "gone"}
+    assert states["gone"].dead is True
+    assert states["gone"].exit_status == 3
+    assert states["alive"].dead is False
+    # One row per session — the batch must agree with the single-session lookup it replaces.
+    assert states["alive"] == tmux.pane_state(socket, "alive")
+    assert states["gone"] == tmux.pane_state(socket, "gone")
+
+
+def test_session_tags_expose_the_dev_tag_without_a_second_call(socket: str) -> None:
+    tmux.ensure_server(socket)
+    new(socket, "dev-depot--main")
+    tmux.set_session_option(socket, "dev-depot--main", tmux.DEV_TAG, "depot--main")
+    new(socket, "untagged")
+
+    tags = tmux.session_tags(socket)
+
+    assert tags["dev-depot--main"].dev == "depot--main"
+    assert tags["untagged"].dev is None

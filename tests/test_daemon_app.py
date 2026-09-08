@@ -538,13 +538,54 @@ def test_trash_aborts_when_archive_cmd_fails_and_worktree_survives(fixture, tmp_
     with TestClient(
         create_app(env, projects_path=registry), base_url="http://localhost:33769"
     ) as client:
+        launched = client.post(
+            "/api/sessions",
+            json={"project": "depot", "worktree": "main", "launcher": "shell"},
+            headers=HEADERS,
+        )
+        assert launched.status_code == 201
+        session = launched.json()
+
         response = client.post(
             "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
         )
 
-    assert response.status_code == 502
-    assert "archive_cmd failed" in response.json()["detail"]
-    assert (root / "main").exists()
+        assert response.status_code == 502
+        assert "archive_cmd failed" in response.json()["detail"]
+        assert (root / "main").exists()
+        # The hook is the only step allowed to abort, so an abort must cost the operator
+        # nothing: the agents it refused to archive are still running.
+        assert tmux.has_session(env.socket, session["tmux_session"]) is True
+        worktree = client.get("/api/tree").json()["projects"][0]["worktrees"][0]
+        assert [item["state"] for item in worktree["sessions"]] == ["live"]
+
+
+def test_trash_runs_the_archive_hook_while_the_sessions_are_still_alive(fixture, tmp_path) -> None:
+    env, registry, root = fixture
+    listing = tmp_path / "sessions-at-archive-time"
+    data = yaml.safe_load(registry.read_text())
+    data["projects"]["depot"]["archive_cmd"] = f"tmux -L {env.socket} list-sessions > {listing}"
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        launched = client.post(
+            "/api/sessions",
+            json={"project": "depot", "worktree": "main", "launcher": "shell"},
+            headers=HEADERS,
+        )
+        assert launched.status_code == 201
+        session = launched.json()
+
+        response = client.post(
+            "/api/worktrees/depot/main/trash", json={"confirmed": True}, headers=HEADERS
+        )
+
+    assert response.status_code == 200
+    assert session["tmux_session"] in listing.read_text()
+    assert tmux.has_session(env.socket, session["tmux_session"]) is False
+    assert not (root / "main").exists()
+    assert Store(env.state_dir / "depot.db").sessions_for("depot", "main") == []
 
 
 def test_trash_runs_archive_hook_before_removal(fixture, tmp_path) -> None:
@@ -753,3 +794,32 @@ def test_project_add_conflicts_carry_the_declared_shape(fixture, tmp_path: Path)
         }
     }
     assert_declared(client, nested, "/api/projects", ProjectConflictBody)
+
+
+def test_launch_of_an_instantly_exiting_command_reports_exited_and_stays_attachable(
+    fixture,
+) -> None:
+    env, registry, _root = fixture
+    data = yaml.safe_load(registry.read_text())
+    data["launchers"]["bogus"] = {"launch": "definitely-not-a-command-xyz", "kind": "agent"}
+    registry.write_text(yaml.safe_dump(data))
+    with TestClient(
+        create_app(env, projects_path=registry), base_url="http://localhost:33769"
+    ) as client:
+        response = client.post(
+            "/api/sessions",
+            json={"project": "depot", "worktree": "main", "launcher": "bogus"},
+            headers=HEADERS,
+        )
+
+        assert response.status_code == 201
+        session = response.json()
+        assert session["state"] == "exited"
+        assert session["live"] is True
+
+        worktree = client.get("/api/tree").json()["projects"][0]["worktrees"][0]
+        assert [item["state"] for item in worktree["sessions"]] == ["exited"]
+        assert worktree["missing"] is False
+
+        with client.websocket_connect(f"/ws/term/{session['tmux_session']}", headers=HEADERS) as ws:
+            assert ws.receive()
