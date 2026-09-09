@@ -17,7 +17,8 @@ trash, active-work stage) spec merged as #36, `status: ready`, one build run.
 **Backend status.** The [2026-09-08 audit](./backend-audit-2026-09-08.md) found the backend
 meets its user-facing requirements R1–R9 and that prod is healthy. Its four daily-use defects
 D1–D4 are fixed and merged (#30, #32); D11 went with the shell rebuild. Still open from that
-audit: D6, D7, D9, D10 — the *backend residuals* seed below (D5 is fixed). Deliberately absent, not
+audit: **D6 and D7 only** — the *backend residuals* seed below; D5, D8, D9 and D10 are fixed
+(#39, #40), and both remaining ones are design forks rather than pending work. Deliberately absent, not
 missing: any pane reading, so there is no "which agent needs me" signal
 (`desktop-flow/thoughts.md` 5).
 
@@ -83,9 +84,11 @@ missing: any pane reading, so there is no "which agent needs me" signal
     edge (`desktop-flow/thoughts.md` 36).
   - **D7 — reconcile is boot-only.** A session ended outside Depot (`tmux kill-session`, a reboot)
     stays `missing` until a daemon restart or a manual close.
-  - **D9 (low).** `discover` adopts any git checkout under `worktree_root` without checking it
-    belongs to `repo`. Open: the check itself is easy, but whether a foreign directory is skipped
-    silently or surfaced in the tree is a product decision.
+  - **D9 — foreign checkouts adopted. FIXED.** `_status` now refuses a directory whose git
+    common dir is not the project's, covering `discover` and `status_of` at once. Davis's call:
+    skip silently — a foreign directory is simply not a worktree. Note two tests had built their
+    fixtures out of the defect (a bare `git init` standing in for a worktree) and were repaired
+    at the setup, not the assertion.
   - **D10 — fresh-worktree gate failure. FIXED.** `contract-sync.sh` now checks for the
     generators it invokes and names `make setup` instead of dying on an internal path.
   - Note for whoever touches `/api/tree` next: desktop-flow 02 adds one git subprocess per
