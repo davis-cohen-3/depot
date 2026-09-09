@@ -314,19 +314,104 @@ select {
   border-color: var(--border-strong);
 }
 
+/* The name identifies the row and never shrinks — `san-antonio` and `san-antonio-v1` have to
+   read as different worktrees. The branch absorbs the ellipsis instead; `.truncate` stays on the
+   name only for the pathological case that overruns 70% of the rail. */
 .rail-worktree-name {
+  flex: 0 0 auto;
+  max-width: 70%;
   font-weight: 550;
 }
 
-.rail-worktree.missing .rail-worktree-name {
+.rail-worktree.missing .rail-worktree-name,
+.rail-worktree.stale .rail-worktree-name {
   color: var(--fg-muted);
 }
 
+.rail-worktree-branch {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .rail-worktree-branch,
-.rail-missing {
+.rail-missing,
+.rail-age {
   color: var(--fg-muted);
   font-family: var(--mono);
   font-size: 10.5px;
+}
+
+.rail-age {
+  flex: 0 0 auto;
+}
+
+.rail-stale-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+}
+
+.rail-stale-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.rail-stale-toggle:hover {
+  color: var(--fg-dim);
+}
+
+.rail-chevron {
+  transition: transform 0.12s ease;
+}
+
+.rail-chevron.open {
+  transform: rotate(90deg);
+}
+
+.rail-stale-select {
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.rail-stale-select:hover {
+  color: var(--fg-dim);
+}
+
+.rail-check {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.rail-select-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  background: rgba(13, 15, 19, 0.94);
+  border-top: 1px solid var(--border);
+}
+
+.rail-select-count {
+  color: var(--fg-dim);
+  font-family: var(--mono);
+  font-size: 11px;
 }
 
 .rail-dirty-dot {
@@ -603,6 +688,74 @@ select {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
+}
+
+/* The no-selection stage is a list, not a placard: left-aligned, capped so it stays a shortcut
+   into the work rather than a second rail. */
+.active-work {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 22px;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 40px 24px;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.active-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.active-heading {
+  margin: 0 0 6px;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.active-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 10px;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.active-row:hover {
+  background: var(--bg-raised);
+  border-color: var(--border);
+}
+
+.active-row-name {
+  font-weight: 550;
+}
+
+.active-row-meta {
+  flex: 0 1 auto;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.active-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  background: var(--live);
+  border-radius: 50%;
 }
 
 .empty-hint {

@@ -99,6 +99,7 @@ def test_operational_tree_and_session_lifecycle(fixture) -> None:
             "dirty",
             "ahead",
             "behind",
+            "touched_at",
             "missing",
             "sessions",
             "dev_app",

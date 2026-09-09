@@ -82,8 +82,36 @@ function worktreeDeck(node: WorktreeNode | null, pin?: Pane): Pane[] {
   return [...lead, ...sessions];
 }
 
+// What a batch leaves behind, phrased as the strip reads it: "Skipped 3 with uncommitted
+// changes: …". Anything with something to lose is skipped and named — never force-discarded.
+type SkipReason = 'uncommitted changes' | 'a running dev app' | 'a live session';
+
+/** One line for what the batch did. A clean sweep says nothing: the rows are simply gone. */
+function trashSummary(
+  trashed: number,
+  skipped: Record<SkipReason, string[]>,
+  stopped: { name: string; error: string; remaining: number } | null,
+): string | null {
+  const reasons = (Object.entries(skipped) as [SkipReason, string[]][]).filter(
+    ([, names]) => names.length > 0,
+  );
+  if (reasons.length === 0 && !stopped) return null;
+  const parts = [`Trashed ${trashed}.`];
+  for (const [reason, names] of reasons) {
+    parts.push(`Skipped ${names.length} with ${reason}: ${names.join(', ')}.`);
+  }
+  if (stopped) {
+    parts.push(`Stopped at ${stopped.name}: ${stopped.error}; ${stopped.remaining} not attempted.`);
+  }
+  return parts.join(' ');
+}
+
 export function App() {
   const [tree, setTree] = useState<TreeData | null>(null);
+  // The clock the age labels are read against. Stamped with each tree rather than at render, so
+  // one paint's labels all agree and no timer is needed: they move when the tree moves, and
+  // minute-level drift between refreshes does not matter at this resolution.
+  const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   // Hydrated lazily from storage and only ever *painted* through findWorktree below, so a stale
   // depot.selected.v1 resolves to nothing rather than dressing the stage as another worktree.
@@ -93,6 +121,11 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [phoneView, setPhoneView] = useState<'list' | 'pane'>('list');
+  // Select mode is desktop-only, in-memory and deliberately unpersisted: it is a mode you are
+  // in for the length of one clean-up, not a setting. Keys are `project/worktree`.
+  const [selecting, setSelecting] = useState(false);
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const [trashing, setTrashing] = useState(false);
   const [sheet, setSheet] = useState<Selection | null>(null);
   const [activePaneId, setActivePaneId] = useState<string | null>(null);
   const { panes, open, close, replace } = usePanes();
@@ -107,17 +140,24 @@ export function App() {
   // Mirrored so a handler that settles late — a launch that lands after the rail moved on — builds
   // the deck from the tree as it is then, not as it was when it was clicked.
   const treeRef = useRef<TreeData | null>(null);
-  const refresh = useCallback(() => {
-    fetchTree()
-      .then((data) => {
-        treeRef.current = data;
-        setTree(data);
-        setError(null);
-      })
-      .catch((cause: unknown) => setError(String(cause)));
-  }, []);
+  // Returns its promise: the bulk-trash summary has to be written *after* the refetch, which
+  // clears the error strip on success. Every other caller ignores it.
+  const refresh = useCallback(
+    () =>
+      fetchTree()
+        .then((data) => {
+          treeRef.current = data;
+          setTree(data);
+          setNow(Date.now());
+          setError(null);
+        })
+        .catch((cause: unknown) => setError(String(cause))),
+    [],
+  );
 
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
   const events = useEvents(refresh);
 
   const openPane = useCallback(
@@ -517,6 +557,112 @@ export function App() {
     [refresh, selectWorktree],
   );
 
+  const setSelectMode = useCallback((on: boolean) => {
+    setSelecting(on);
+    // Leaving select mode always clears the set — including Cancel pressed while a loop is still
+    // running, which clears the boxes but never aborts the loop (it works from its own targets).
+    setChecked(new Set());
+  }, []);
+
+  const handleCheck = useCallback((keys: readonly string[], on: boolean) => {
+    setChecked((previous) => {
+      const next = new Set(previous);
+      for (const key of keys) {
+        if (on) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }, []);
+
+  // Bulk trash is this loop over the *existing* per-worktree route and nothing else: no bulk
+  // endpoint, no new destructive surface, every daemon guard applying once per worktree in its
+  // usual order. `allow_dirty` is never true from here — a batch must not discard work nobody
+  // looked at, so a dirty worktree is skipped and named instead.
+  const handleTrashChecked = useCallback(() => {
+    const current = treeRef.current;
+    if (!current || trashing) return;
+    const targets = current.projects.flatMap((project) =>
+      project.worktrees
+        // The same rule the rail applies when it withholds the checkbox, applied again at the
+        // call site: a row that lost its checkout between ticking and confirming has no
+        // checkbox left to untick, and the 404 it would earn reads as an unexpected failure
+        // and would abandon every target behind it.
+        .filter((worktree) => !worktree.missing && checked.has(`${project.name}/${worktree.name}`))
+        // Named `project/worktree` wherever this loop reports: worktree names repeat across
+        // projects, and a bare name in a destroy-or-not dialog would not say which checkout.
+        .map((worktree) => ({
+          project: project.name,
+          node: worktree,
+          label: `${project.name}/${worktree.name}`,
+        })),
+    );
+    if (targets.length === 0) return;
+    // Every target is named, however many there are: one `Select all stale` click can tick
+    // twenty, and nothing may be force-removed without appearing in the one dialog that stands
+    // between the click and an irreversible removal.
+    const listed = targets.map((target) => target.label).join(', ');
+    if (
+      !window.confirm(
+        `Trash ${targets.length} worktrees? This removes their Git checkouts.\n${listed}`,
+      )
+    ) {
+      return;
+    }
+
+    setTrashing(true);
+    const skipped: Record<SkipReason, string[]> = {
+      'uncommitted changes': [],
+      'a running dev app': [],
+      'a live session': [],
+    };
+    let trashed = 0;
+    let stopped: { name: string; error: string; remaining: number } | null = null;
+
+    const run = async () => {
+      for (const [index, target] of targets.entries()) {
+        const { project, node, label } = target;
+        // Trashing a worktree kills its sessions by design. That is right for a deliberate
+        // single trash and wrong for a batch, so a live agent's worktree never reaches the call.
+        if (node.sessions.some((item) => item.state === 'live')) {
+          skipped['a live session'].push(label);
+          continue;
+        }
+        try {
+          await trashWorktree(project, node.name);
+          trashed += 1;
+          if (sameSelection(selectedRef.current, { project, worktree: node.name })) {
+            selectWorktree(null);
+          }
+        } catch (cause: unknown) {
+          const code = (cause as { detail?: TrashConflict }).detail?.code;
+          if (code === 'dirty_worktree') skipped['uncommitted changes'].push(label);
+          else if (code === 'dev_app_running') skipped['a running dev app'].push(label);
+          else {
+            // An archive hook that aborted, or the network: something is wrong that this loop
+            // cannot reason about, so it stops rather than grinding through the rest.
+            stopped = {
+              name: label,
+              error: String(cause),
+              remaining: targets.length - index - 1,
+            };
+            break;
+          }
+        }
+      }
+    };
+
+    void run().finally(() => {
+      setTrashing(false);
+      setSelectMode(false);
+      const message = trashSummary(trashed, skipped, stopped);
+      // After the refetch, not before: a successful refresh clears the strip.
+      void refresh().then(() => {
+        if (message) setError(message);
+      });
+    });
+  }, [checked, refresh, selectWorktree, setSelectMode, trashing]);
+
   const selectedNode = selected ? findWorktree(tree, selected.project, selected.worktree) : null;
   const selectedProject = selected
     ? (tree?.projects.find((project) => project.name === selected.project) ?? null)
@@ -580,6 +726,13 @@ export function App() {
       selected={selected}
       openSessions={openSessions}
       offline={events.status === 'offline'}
+      now={now}
+      selecting={selecting}
+      checked={checked}
+      trashing={trashing}
+      onSelectMode={setSelectMode}
+      onCheck={handleCheck}
+      onTrashChecked={handleTrashChecked}
       onSelectWorktree={handleSelectWorktree}
       onOpenSession={handleOpenSession}
       onOpenDev={handleOpenDev}
@@ -689,9 +842,13 @@ export function App() {
             project={selected?.project ?? null}
             worktree={selectedNode}
             launchers={tree?.launchers ?? []}
+            tree={tree}
+            now={now}
             onLaunch={(launcher) =>
               selected && handleLaunch(selected.project, selected.worktree, launcher)
             }
+            onOpenSession={handleOpenSession}
+            onSelectWorktree={handleSelectWorktree}
           />
         )}
       </div>

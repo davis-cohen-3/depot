@@ -641,6 +641,8 @@ export interface components {
       ahead: number | null;
       /** Behind */
       behind: number | null;
+      /** Touched At */
+      touched_at: string | null;
       /** Missing */
       missing: boolean;
       /** Sessions */

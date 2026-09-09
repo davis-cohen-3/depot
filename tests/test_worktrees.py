@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ from depot.worktrees import (
     remove_worktree,
     setup_env,
     status_of,
+    status_paths,
     validate_branch_name,
 )
 
@@ -287,6 +290,129 @@ def test_parse_status_branch_covers_every_porcelain_header_form(
 def test_parse_status_branch_rejects_output_without_a_header() -> None:
     assert parse_status_branch("") is None
     assert parse_status_branch("fatal: not a git repository\n") is None
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("## main\n", []),
+        ("## main\n?? untracked.txt\n", ["untracked.txt"]),
+        ("## main\n M tracked.py\n", ["tracked.py"]),
+        ("## main\nA  added.py\n", ["added.py"]),
+        # A rename is dated by the name that now exists on disk, not the one that does not.
+        ("## main\nR  old.py -> new.py\n", ["new.py"]),
+        ("## main\nC  src.py -> copy.py\n", ["copy.py"]),
+        # Deleted paths come back and are dropped later by failing to stat.
+        ("## main\n D gone.py\n", ["gone.py"]),
+        # An untracked directory is listed with its trailing slash and stats as-is.
+        ("## main\n?? build/\n", ["build/"]),
+        ("## main\n?? a b.txt\n", ["a b.txt"]),
+        ("## main...origin/main [ahead 2]\n M t.py\n?? u.txt\n", ["t.py", "u.txt"]),
+        # Truncated or blank lines carry no path.
+        ("## main\n\n M \n", []),
+    ],
+)
+def test_status_paths_reads_every_porcelain_line_form(text: str, expected: list[str]) -> None:
+    assert status_paths(text) == expected
+
+
+def test_touched_at_dates_a_backdated_commit_then_follows_uncommitted_work(
+    tmp_path: Path,
+) -> None:
+    project = make_project(tmp_path)
+    add_feat(project)
+    checkout = project.worktree_root / "feat"
+
+    # A worktree whose only commit is old reads as old — this is what the 30-day staleness cut
+    # is measured against.
+    backdated = "2026-01-02T03:04:05+00:00"
+    (checkout / "tracked.py").write_text("x = 1\n")
+    git("-C", str(checkout), "add", "tracked.py")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "old",
+        ],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "GIT_AUTHOR_DATE": backdated, "GIT_COMMITTER_DATE": backdated},
+    )
+    old = status_of(project, checkout)
+    assert old is not None
+    assert old.touched_at == backdated
+
+    # An untracked file written now moves it to now even though HEAD has not budged: a worktree
+    # worked in without a commit must never read as dead.
+    (checkout / "scratch.md").write_text("note\n")
+    touched = status_of(project, checkout)
+    assert touched is not None
+    assert touched.touched_at > old.touched_at
+
+    # A modified tracked file counts the same as an untracked one.
+    (checkout / "scratch.md").unlink()
+    (checkout / "tracked.py").write_text("x = 2\n")
+    modified = status_of(project, checkout)
+    assert modified is not None
+    assert modified.touched_at > old.touched_at
+
+
+def test_touched_at_reads_a_non_ascii_filename(tmp_path: Path) -> None:
+    """git C-escapes non-ASCII paths unless quotePath is off, and the escaped form does not
+    stat — a worktree whose only fresh file is `café.md` would read as dead."""
+    project = make_project(tmp_path)
+    add_feat(project)
+    checkout = project.worktree_root / "feat"
+    backdated = "2026-01-02T03:04:05+00:00"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "old",
+            "--allow-empty",
+        ],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "GIT_AUTHOR_DATE": backdated, "GIT_COMMITTER_DATE": backdated},
+    )
+    assert (old := status_of(project, checkout)) is not None
+    assert old.touched_at == backdated
+
+    (checkout / "café-résumé.md").write_text("fresh\n")
+
+    touched = status_of(project, checkout)
+    assert touched is not None
+    assert touched.touched_at > backdated
+
+
+def test_touched_at_falls_back_to_the_directory_mtime_on_an_unborn_branch(
+    tmp_path: Path,
+) -> None:
+    project = make_project(tmp_path)
+    checkout = project.worktree_root / "unborn"
+    git("init", "-q", "-b", "main", str(checkout))
+
+    worktree = status_of(project, checkout)
+
+    assert worktree is not None
+    expected = datetime.fromtimestamp(checkout.stat().st_mtime, timezone.utc).isoformat()
+    assert worktree.touched_at == expected
 
 
 def test_status_of_admits_exactly_what_discover_does(tmp_path: Path) -> None:

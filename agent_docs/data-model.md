@@ -6,7 +6,14 @@ tmux owns live process state; SQLite preserves stable session metadata across da
 ## Git worktree
 
 `Worktree` is discovered from the configured project root and Git. It contains name, path, branch,
-dirty, ahead, behind, and missing state. A worktree is usable without `.workspace/` files.
+dirty, ahead, behind, `touched_at`, and missing state. A worktree is usable without `.workspace/`
+files.
+
+`touched_at` is when the worktree last saw work: the newer of `HEAD`'s committer time and the
+mtimes of the paths `git status --porcelain=v1` lists (bounded to the first 500), falling back to
+the checkout's own mtime on an unborn branch. It is ISO-8601 UTC, and `null` on a `missing` row,
+which has no checkout. Neither half alone would do — most worktrees carry no commit of their own,
+and the index mtime is rewritten by the daemon's own `git status`.
 
 ## Session
 

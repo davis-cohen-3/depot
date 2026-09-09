@@ -19,6 +19,9 @@ function worktree(overrides: Partial<WorktreeNode> = {}): WorktreeNode {
     dirty: true,
     ahead: 0,
     behind: 0,
+    // Fresh by default so a fixture worktree is never folded into a stale group by accident;
+    // a test that wants staleness passes a date of its own.
+    touched_at: new Date().toISOString(),
     missing: false,
     sessions: [],
     dev_app: null,
