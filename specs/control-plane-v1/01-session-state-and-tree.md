@@ -1,6 +1,6 @@
 <!-- Sub-spec of ./README.md. One build run; shared decisions live in the epic index. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [migrations]
 ---

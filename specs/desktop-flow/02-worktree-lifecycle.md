@@ -3,7 +3,7 @@
      file; its four tasks are checkpoints, and a builder nearing its context limit hands off
      with the `handoff` skill rather than cutting scope. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [trash, api-contract]
 ---

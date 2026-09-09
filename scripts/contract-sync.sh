@@ -13,6 +13,18 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 web="$root/web"
 committed="$web/src"
 
+# A fresh clone or `wt` worktree has no web/node_modules yet.  Without this the generators below
+# fail with a bare "No such file or directory" naming a path inside node_modules, which names
+# neither the cause nor the remedy.
+missing=()
+for binary in openapi-typescript prettier; do
+  [[ -x "$web/node_modules/.bin/$binary" ]] || missing+=("$binary")
+done
+if ((${#missing[@]})); then
+  echo "contract-sync: web/node_modules is missing ${missing[*]} — run 'make setup' first." >&2
+  exit 1
+fi
+
 generate() {
   local out="$1"
   mkdir -p "$out"

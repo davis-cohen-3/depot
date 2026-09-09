@@ -191,10 +191,24 @@ class SharedState:
     bus: EventBus
     worktree_locks: dict[tuple[str, str], asyncio.Lock]
     dev_locks: dict[str, asyncio.Lock]
+    booted: dict[str, bool]
 
     @classmethod
     def create(cls) -> SharedState:
-        return cls(bus=EventBus(), worktree_locks={}, dev_locks={})
+        return cls(bus=EventBus(), worktree_locks={}, dev_locks={}, booted={})
+
+    def claim_boot(self) -> bool:
+        """True for the first listener to start only.
+
+        Both listeners run their own ``lifespan``, but its body is process-wide boot work
+        (tmux server options, reconciliation) that is wasted the second time.  Whichever
+        listener starts first does it; the boot body is blocking and both lifespans run on
+        one loop, so the second always observes a finished boot rather than a partial one.
+        """
+        if self.booted.get("done"):
+            return False
+        self.booted["done"] = True
+        return True
 
     def worktree_lock(self, project: str, worktree: str) -> asyncio.Lock:
         key = (project, worktree)
@@ -260,14 +274,15 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        env.state_dir.mkdir(parents=True, exist_ok=True)
-        warning = launcher_migration_warning(registry_path)
-        if warning:
-            logging.getLogger(__name__).warning(warning)
-        tmux.ensure_server(env.socket)
-        for option, value in SERVER_OPTIONS:
-            tmux.set_global_option(env.socket, option, value)
-        reconcile(store(), env.socket)
+        if shared_state.claim_boot():
+            env.state_dir.mkdir(parents=True, exist_ok=True)
+            warning = launcher_migration_warning(registry_path)
+            if warning:
+                logging.getLogger(__name__).warning(warning)
+            tmux.ensure_server(env.socket)
+            for option, value in SERVER_OPTIONS:
+                tmux.set_global_option(env.socket, option, value)
+            reconcile(store(), env.socket)
         yield
 
     app = FastAPI(lifespan=lifespan)

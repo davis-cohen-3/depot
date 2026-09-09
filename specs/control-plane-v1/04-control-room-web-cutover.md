@@ -1,6 +1,6 @@
 <!-- Sub-spec of ./README.md. One build run; depends on 01, 02, and 03. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [frontend-state, terminal-I/O]
 ---

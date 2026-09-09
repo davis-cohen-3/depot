@@ -8,6 +8,8 @@ import pytest
 from uvicorn import Config
 
 import depot.daemon.__main__ as main_module
+import depot.daemon.app as app_module
+from fastapi.testclient import TestClient
 
 from depot.daemon.app import SharedState, build_pair, create_app
 from depot.daemon.env import DaemonEnv
@@ -84,3 +86,20 @@ def test_paired_run_serves_two_listeners_sharing_one_state(
     assert len(served) == 2
     loopback, gateway = served
     assert loopback.state.shared is gateway.state.shared  # type: ignore[attr-defined]
+
+
+def test_boot_work_runs_once_across_the_paired_listeners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env(tmp_path)
+    reconciled: list[str] = []
+    monkeypatch.setattr(app_module, "reconcile", lambda *a: reconciled.append("reconcile"))
+    monkeypatch.setattr(app_module.tmux, "ensure_server", lambda *a: None)
+    monkeypatch.setattr(app_module.tmux, "set_global_option", lambda *a: None)
+
+    loopback, gateway = build_pair(env)
+
+    with TestClient(loopback), TestClient(gateway):
+        pass
+
+    assert reconciled == ["reconcile"]
