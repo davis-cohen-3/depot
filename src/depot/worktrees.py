@@ -7,6 +7,7 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from depot.config import Project
@@ -14,6 +15,11 @@ from depot.ports import seed_port
 
 _NAME_RE = re.compile(r"[A-Za-z0-9._/-]+")
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
+# A bound on the stat work one worktree can cost the tree. It truncates by path order, not by
+# recency (git sorts status output by path), so a worktree with more than this many dirty paths
+# can read older than it is. That only ever affects a worktree git already called dirty, and the
+# trash route refuses those on its own, so the error cannot reach the destructive path.
+_TOUCHED_PATH_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -25,10 +31,21 @@ class Worktree:
     dirty: bool
     ahead: int
     behind: int
+    touched_at: str
 
 
 def _run(args: list[str], cwd: Path) -> str:
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        args,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        # `core.quotePath=false` below puts raw bytes in the output; a filename that is not
+        # valid UTF-8 must cost one skipped mtime, not an exception out of `discover`'s pool.
+        errors="replace",
+        timeout=10,
+    )
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -66,8 +83,56 @@ def parse_status_branch(text: str) -> tuple[str, bool, int, int] | None:
     return branch, dirty, ahead, behind
 
 
+def status_paths(text: str) -> list[str]:
+    """Every worktree-relative path `git status --porcelain=v1` named, renames as the new name.
+
+    Kept apart from `parse_status_branch` rather than widening its tuple: that function answers
+    "what branch, how dirty" for every row, and this one only feeds the staleness clock. Lines
+    are `XY path`, or `XY old -> new` for a rename or copy. Deleted paths come back too — they
+    simply fail to stat, which is the same outcome as skipping them here.
+    """
+    paths: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("## ") or len(line) < 4:
+            continue
+        _, _, rename = line[3:].partition(" -> ")
+        paths.append(rename or line[3:])
+    return paths
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _touched_at(path: Path, status_text: str) -> str:
+    """When this worktree last saw work: the newer of HEAD's commit time and the mtimes of the
+    paths `git status` just listed.
+
+    Neither half is enough alone. Most worktrees on a real registry carry no commit of their
+    own, so `git log` would read a live agent's uncommitted work as dead; and the index mtime
+    is no signal at all, since the daemon's own `git status` rewrites it.
+    """
+    head = _run(["git", "log", "-1", "--format=%ct", "HEAD"], path)
+    # An unborn branch has no commit to date from; the checkout's own mtime stands in for it.
+    newest = float(head) if head.isdigit() else (_mtime(path) or 0.0)
+    for relative in status_paths(status_text)[:_TOUCHED_PATH_LIMIT]:
+        stamp = _mtime(path / relative)
+        if stamp is not None and stamp > newest:
+            newest = stamp
+    return datetime.fromtimestamp(newest, timezone.utc).isoformat()
+
+
 def _status(path: Path, project: str) -> Worktree | None:
-    parsed = parse_status_branch(_run(["git", "status", "--porcelain=v1", "--branch"], path))
+    status_text = _run(
+        # Without `quotePath=false` git C-escapes every non-ASCII path, and the escaped form
+        # does not stat — a worktree whose only fresh file is `café.md` would read as dead.
+        ["git", "-c", "core.quotePath=false", "status", "--porcelain=v1", "--branch"],
+        path,
+    )
+    parsed = parse_status_branch(status_text)
     if parsed is None:
         return None
     branch, dirty, ahead, behind = parsed
@@ -79,6 +144,7 @@ def _status(path: Path, project: str) -> Worktree | None:
         dirty=dirty,
         ahead=ahead,
         behind=behind,
+        touched_at=_touched_at(path, status_text),
     )
 
 

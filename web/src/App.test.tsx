@@ -120,6 +120,9 @@ function worktree(overrides: Partial<WorktreeNode> & { name: string }): Worktree
     dirty: false,
     ahead: 0,
     behind: 0,
+    // Fresh by default so a fixture worktree is never folded into a stale group by accident;
+    // a test that wants staleness passes a date of its own.
+    touched_at: new Date().toISOString(),
     missing: false,
     sessions: [],
     dev_app: null,
@@ -205,11 +208,14 @@ const busy = worktree({
   ),
 });
 
-test('the rail lists worktrees and their sessions; the empty stage waits for a selection', async () => {
+test('the rail lists worktrees and their sessions; the empty stage lists the live work', async () => {
   await renderApp();
   expect(screen.getByLabelText('Select worktree side')).toBeTruthy();
   expect(screen.getByLabelText('Open session codex in main')).toBeTruthy();
-  expect(screen.getByText('Select a worktree')).toBeTruthy();
+  // With nothing selected the stage is the way in, not a sign telling you to go elsewhere.
+  expect(screen.getByLabelText('Open codex · main')).toBeTruthy();
+  expect(screen.getByLabelText('Go to side in depot')).toBeTruthy();
+  expect(screen.queryByText('Select a worktree')).toBeNull();
 });
 
 test('selecting a worktree with no sessions clears the stage to its launch buttons', async () => {
@@ -523,7 +529,8 @@ test('trash confirms, closes the worktree panes, and clears the selection', asyn
 
   await waitFor(() => expect(screen.queryByTestId('terminal-pane')).toBeNull());
   expect(mocks.trashWorktree).toHaveBeenCalledWith('depot', 'main');
-  expect(screen.getByText('Select a worktree')).toBeTruthy();
+  expect(screen.queryByLabelText('depot / main')).toBeNull();
+  await waitFor(() => expect(screen.getByLabelText('Go to side in depot')).toBeTruthy());
   confirm.mockRestore();
 });
 
@@ -814,8 +821,10 @@ test('a stored selection whose worktree is gone is dropped', async () => {
     JSON.stringify({ project: 'depot', worktree: 'vanished' }),
   );
   await renderApp();
-  expect(screen.getByText('Select a worktree')).toBeTruthy();
+  // No context bar and no panes: the stage falls back to the no-selection view.
   expect(screen.queryByLabelText('depot / vanished')).toBeNull();
+  expect(screen.queryByTestId('terminal-pane')).toBeNull();
+  expect(screen.getByLabelText('Go to side in depot')).toBeTruthy();
 });
 
 test('a stored pane whose session died is not restored', async () => {
@@ -1216,4 +1225,333 @@ test('a session opened before the tree knows it is not mistaken for one that end
 
   expect(screen.getByTestId('terminal-pane')).toBeTruthy();
   expect(listElement()?.hasAttribute('hidden')).toBe(true);
+});
+
+// ── bulk trash ─────────────────────────────────────────────────────────────────────────────
+// The one destructive path, driven from the client. Every assertion here is about a guard.
+
+const OLD = '2026-01-01T00:00:00Z';
+const conflict = (code: string) =>
+  Object.assign(new Error(`conflict: ${code}`), { detail: { code } });
+
+// four stale worktrees plus `main`, which has a live session and is never stale
+const cluttered = (): TreeData =>
+  treeOf(
+    main,
+    worktree({ name: 'abuja', touched_at: OLD }),
+    worktree({ name: 'asuncion', touched_at: OLD }),
+    worktree({ name: 'lisbon', touched_at: OLD }),
+    worktree({ name: 'post-g3', touched_at: OLD }),
+  );
+
+async function enterSelectMode(tree: TreeData = cluttered()) {
+  mocks.fetchTree.mockResolvedValue(tree);
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Select worktrees'));
+}
+
+test('select all stale then trash calls the per-worktree route once each, never allow_dirty', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  expect(screen.getByText('4 selected')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Trash 4 worktrees'));
+
+  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledTimes(4));
+  // Rail order, and the second argument is left at its default: `allow_dirty` is never true.
+  expect(mocks.trashWorktree.mock.calls).toEqual([
+    ['depot', 'abuja'],
+    ['depot', 'asuncion'],
+    ['depot', 'lisbon'],
+    ['depot', 'post-g3'],
+  ]);
+  expect(confirm).toHaveBeenCalledWith(
+    'Trash 4 worktrees? This removes their Git checkouts.\n' +
+      'depot/abuja, depot/asuncion, depot/lisbon, depot/post-g3',
+  );
+  confirm.mockRestore();
+});
+
+test('a clean sweep leaves select mode, refreshes once, and says nothing', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  const before = mocks.fetchTree.mock.calls.length;
+
+  fireEvent.click(screen.getByLabelText('Trash 4 worktrees'));
+
+  await waitFor(() => expect(screen.queryByText('4 selected')).toBeNull());
+  expect(screen.queryByLabelText('Trash 4 worktrees')).toBeNull();
+  await waitFor(() => expect(mocks.fetchTree.mock.calls.length).toBe(before + 1));
+  expect(screen.queryByRole('alert')).toBeNull();
+  confirm.mockRestore();
+});
+
+test('dirty and dev-app targets are skipped, named, and never force-discarded', async () => {
+  mocks.trashWorktree.mockImplementation((_project: string, name: string) => {
+    if (name === 'abuja' || name === 'asuncion') return Promise.reject(conflict('dirty_worktree'));
+    if (name === 'post-g3') return Promise.reject(conflict('dev_app_running'));
+    return Promise.resolve(undefined);
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  fireEvent.click(screen.getByLabelText('Trash 4 worktrees'));
+
+  const strip = await screen.findByRole('alert');
+  expect(strip.textContent).toContain('Trashed 1.');
+  expect(strip.textContent).toContain(
+    'Skipped 2 with uncommitted changes: depot/abuja, depot/asuncion.',
+  );
+  expect(strip.textContent).toContain('Skipped 1 with a running dev app: depot/post-g3.');
+  // Every call is the plain one — the retry that single-worktree trash offers has no bulk twin.
+  expect(mocks.trashWorktree).toHaveBeenCalledTimes(4);
+  expect(mocks.trashWorktree.mock.calls.every((call) => call.length === 2)).toBe(true);
+  confirm.mockRestore();
+});
+
+test('a worktree with a live session is skipped before the route is called', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const withAgent = treeOf(
+    worktree({ name: 'abuja', touched_at: OLD }),
+    worktree({
+      name: 'abu-dhabi',
+      touched_at: OLD,
+      sessions: [session({ id: 'live-1', worktree: 'abu-dhabi' })],
+    }),
+  );
+  mocks.fetchTree.mockResolvedValue(withAgent);
+  render(<App />);
+  await screen.findByLabelText('Select worktree abu-dhabi');
+  fireEvent.click(screen.getByLabelText('Select worktrees'));
+
+  // A live session keeps it out of the stale group, so tick it by hand.
+  fireEvent.click(screen.getByLabelText('Select abu-dhabi'));
+  fireEvent.click(screen.getByLabelText('Select abuja'));
+  fireEvent.click(screen.getByLabelText('Trash 2 worktrees'));
+
+  const strip = await screen.findByRole('alert');
+  expect(strip.textContent).toContain('Skipped 1 with a live session: depot/abu-dhabi.');
+  expect(mocks.trashWorktree.mock.calls).toEqual([['depot', 'abuja']]);
+  confirm.mockRestore();
+});
+
+test('an unexpected failure stops the loop and reports what was not attempted', async () => {
+  mocks.trashWorktree.mockImplementation((_project: string, name: string) =>
+    name === 'asuncion'
+      ? Promise.reject(new Error('archive_cmd failed'))
+      : Promise.resolve(undefined),
+  );
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  fireEvent.click(screen.getByLabelText('Trash 4 worktrees'));
+
+  const strip = await screen.findByRole('alert');
+  expect(strip.textContent).toContain('Trashed 1.');
+  expect(strip.textContent).toContain('Stopped at depot/asuncion:');
+  expect(strip.textContent).toContain('archive_cmd failed');
+  expect(strip.textContent).toContain('2 not attempted.');
+  // lisbon and post-g3 were never touched.
+  expect(mocks.trashWorktree.mock.calls).toEqual([
+    ['depot', 'abuja'],
+    ['depot', 'asuncion'],
+  ]);
+  confirm.mockRestore();
+});
+
+test('cancelling the confirm calls nothing and leaves select mode as it was', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  fireEvent.click(screen.getByLabelText('Trash 4 worktrees'));
+
+  expect(mocks.trashWorktree).not.toHaveBeenCalled();
+  expect(screen.getByText('4 selected')).toBeTruthy();
+  confirm.mockRestore();
+});
+
+test('the confirm names every target, however many one click ticked', async () => {
+  // `Select all stale` is one click that can tick twenty. Nothing may be force-removed without
+  // appearing in the only dialog before the removal, so there is no cap and no "+K more".
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const names = Array.from({ length: 20 }, (_, index) => `w${String(index).padStart(2, '0')}`);
+  const many = treeOf(main, ...names.map((name) => worktree({ name, touched_at: OLD })));
+  await enterSelectMode(many);
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  fireEvent.click(screen.getByLabelText('Trash 20 worktrees'));
+
+  const [message] = confirm.mock.calls[0] as [string];
+  expect(message).toBe(
+    `Trash 20 worktrees? This removes their Git checkouts.\n${names
+      .map((name) => `depot/${name}`)
+      .join(', ')}`,
+  );
+  for (const name of names) expect(message).toContain(name);
+  expect(message).not.toContain('more');
+  confirm.mockRestore();
+});
+
+test('trashing the selected worktree in bulk clears the selection', async () => {
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select worktree abuja'));
+  await waitFor(() =>
+    expect(window.localStorage.getItem('depot.selected.v1')).toBe(
+      JSON.stringify({ project: 'depot', worktree: 'abuja' }),
+    ),
+  );
+
+  fireEvent.click(screen.getByLabelText('Select abuja'));
+  fireEvent.click(screen.getByLabelText('Trash 1 worktrees'));
+
+  await waitFor(() => expect(window.localStorage.getItem('depot.selected.v1')).toBe('null'));
+  confirm.mockRestore();
+});
+
+test('leaving select mode clears the checked set', async () => {
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  expect(screen.getByText('4 selected')).toBeTruthy();
+
+  fireEvent.click(screen.getByText('Cancel'));
+  fireEvent.click(screen.getByLabelText('Select worktrees'));
+  expect(screen.getByText('0 selected')).toBeTruthy();
+});
+
+// ── active-work stage ──────────────────────────────────────────────────────────────────────
+
+test('a live session on the stage opens its pane and selects its worktree', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Open codex · main'));
+
+  expect(stageTitles()).toEqual(['codex · main']);
+  // 01's rule: opening a session selects the worktree it belongs to.
+  expect(screen.getByLabelText('depot / main')).toBeTruthy();
+});
+
+test('a recent worktree on the stage selects it', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByLabelText('Go to side in depot'));
+
+  expect(screen.getByLabelText('depot / side')).toBeTruthy();
+  expect(screen.getByText('Launch a session')).toBeTruthy();
+});
+
+test('the stage skips stale and missing worktrees, and orders the rest by recency', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      worktree({ name: 'older', touched_at: new Date(Date.now() - 5 * 86_400_000).toISOString() }),
+      worktree({ name: 'dead', touched_at: OLD }),
+      worktree({ name: 'ghost', missing: true, path: null, branch: null, touched_at: null }),
+      worktree({ name: 'newer' }),
+    ),
+  );
+  render(<App />);
+  await screen.findByLabelText('Go to newer in depot');
+
+  const listed = [...document.querySelectorAll('.active-row')].map((row) =>
+    row.getAttribute('aria-label'),
+  );
+  expect(listed).toEqual(['Go to newer in depot', 'Go to older in depot']);
+});
+
+test('with nothing live and nothing recent the stage says so', async () => {
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(worktree({ name: 'dead', touched_at: OLD }), worktree({ name: 'gone', missing: true })),
+  );
+  render(<App />);
+
+  expect(await screen.findByText('Select a worktree')).toBeTruthy();
+});
+
+test('selecting a worktree replaces the active-work stage with its launch buttons', async () => {
+  await renderApp();
+  expect(screen.getByLabelText('Open codex · main')).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText('Select worktree side'));
+
+  expect(screen.queryByLabelText('Open codex · main')).toBeNull();
+  expect(screen.getByText('Launch a session')).toBeTruthy();
+});
+
+test('a target that loses its checkout before the confirm is dropped, not abandoned', async () => {
+  // Its checkbox unmounts with the row, so it cannot be unticked; if it stayed a target the
+  // route would 404, and a 404 reads as an unexpected failure that abandons the whole batch.
+  mocks.trashWorktree.mockResolvedValue(undefined);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await enterSelectMode();
+  fireEvent.click(screen.getByLabelText('Select abuja'));
+  fireEvent.click(screen.getByLabelText('Select lisbon'));
+  expect(screen.getByText('2 selected')).toBeTruthy();
+
+  // abuja is removed out of band — another device, or a stray `git worktree remove`.
+  mocks.fetchTree.mockResolvedValue(
+    treeOf(
+      main,
+      worktree({ name: 'abuja', missing: true, path: null, branch: null, touched_at: null }),
+      worktree({ name: 'lisbon', touched_at: OLD }),
+    ),
+  );
+  await act(async () => {
+    eventsMock.fireTreeChanged?.();
+  });
+  await waitFor(() => expect(screen.queryByLabelText('Select abuja')).toBeNull());
+
+  fireEvent.click(screen.getByLabelText('Trash 2 worktrees'));
+
+  await waitFor(() => expect(mocks.trashWorktree).toHaveBeenCalledTimes(1));
+  expect(mocks.trashWorktree.mock.calls).toEqual([['depot', 'lisbon']]);
+  expect(confirm).toHaveBeenCalledWith(
+    'Trash 1 worktrees? This removes their Git checkouts.\ndepot/lisbon',
+  );
+  // The batch finished normally: nothing was reported as stopped or not attempted.
+  expect(screen.queryByRole('alert')).toBeNull();
+  confirm.mockRestore();
+});
+
+test('a batch spanning two projects tells same-named worktrees apart', async () => {
+  // `remove-conductor-scripts` exists in two projects on the real registry, both stale. A bare
+  // name in a destroy-or-not dialog would render that string twice and say nothing about which
+  // checkout is about to go.
+  mocks.trashWorktree.mockImplementation((project: string) =>
+    project === 'melting-v1' ? Promise.reject(conflict('dirty_worktree')) : Promise.resolve(),
+  );
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const shared = () => worktree({ name: 'remove-conductor-scripts', touched_at: OLD });
+  mocks.fetchTree.mockResolvedValue({
+    projects: [
+      { name: 'depot', repo: '/repo', dev: true, worktrees: [main, shared()] },
+      { name: 'melting-v1', repo: '/two', dev: false, worktrees: [shared()] },
+    ],
+    unassigned_sessions: [],
+    launchers: [],
+  });
+  render(<App />);
+  await screen.findByLabelText('Select worktree main');
+  fireEvent.click(screen.getByLabelText('Select worktrees'));
+  fireEvent.click(screen.getByLabelText('Select all stale in depot'));
+  fireEvent.click(screen.getByLabelText('Select all stale in melting-v1'));
+
+  fireEvent.click(screen.getByLabelText('Trash 2 worktrees'));
+
+  expect(confirm).toHaveBeenCalledWith(
+    'Trash 2 worktrees? This removes their Git checkouts.\n' +
+      'depot/remove-conductor-scripts, melting-v1/remove-conductor-scripts',
+  );
+  const strip = await screen.findByRole('alert');
+  expect(strip.textContent).toContain(
+    'Skipped 1 with uncommitted changes: melting-v1/remove-conductor-scripts.',
+  );
+  expect(mocks.trashWorktree.mock.calls).toEqual([
+    ['depot', 'remove-conductor-scripts'],
+    ['melting-v1', 'remove-conductor-scripts'],
+  ]);
+  confirm.mockRestore();
 });

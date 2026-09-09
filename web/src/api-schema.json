@@ -1491,6 +1491,17 @@
             ],
             "title": "Behind"
           },
+          "touched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Touched At"
+          },
           "missing": {
             "type": "boolean",
             "title": "Missing"
@@ -1521,6 +1532,7 @@
           "dirty",
           "ahead",
           "behind",
+          "touched_at",
           "missing",
           "sessions",
           "dev_app"

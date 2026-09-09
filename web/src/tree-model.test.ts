@@ -4,9 +4,14 @@ import {
   allSessions,
   findSession,
   findWorktree,
+  formatAge,
   gitSummary,
+  isStale,
+  liveWork,
   paneTitle,
+  recentWorktrees,
   sessionLabels,
+  STALE_AFTER_MS,
   unassignedLabel,
 } from './tree-model.ts';
 
@@ -27,6 +32,10 @@ function session(overrides: Partial<SessionNode> & { id: string }): SessionNode 
   };
 }
 
+// A fixed clock, so an age label is a value the test can name rather than a moving target.
+const NOW = Date.parse('2026-09-08T12:00:00Z');
+const TOUCHED = '2026-09-08T09:00:00Z';
+
 function worktree(overrides: Partial<WorktreeNode> & { name: string }): WorktreeNode {
   return {
     path: `/worktrees/${overrides.name}`,
@@ -34,6 +43,7 @@ function worktree(overrides: Partial<WorktreeNode> & { name: string }): Worktree
     dirty: false,
     ahead: 0,
     behind: 0,
+    touched_at: TOUCHED,
     missing: false,
     sessions: [],
     dev_app: null,
@@ -149,4 +159,117 @@ test('findSession looks up by id across the whole tree', () => {
   expect(findSession(tree, 'b')?.project).toBe('other');
   expect(findSession(tree, 'stray')?.id).toBe('stray');
   expect(findSession(tree, 'missing')).toBeNull();
+});
+
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+const DAY = 86_400_000;
+
+test('a worktree untouched past the cut is stale, one touched inside it is not', () => {
+  expect(isStale(worktree({ name: 'dead', touched_at: ago(STALE_AFTER_MS) }), NOW)).toBe(true);
+  expect(isStale(worktree({ name: 'older', touched_at: ago(78 * DAY) }), NOW)).toBe(true);
+  expect(isStale(worktree({ name: 'fresh', touched_at: ago(STALE_AFTER_MS - 1) }), NOW)).toBe(
+    false,
+  );
+  expect(isStale(worktree({ name: 'today', touched_at: ago(0) }), NOW)).toBe(false);
+});
+
+test('a live session keeps a worktree off the stale pile at any age', () => {
+  const abandoned = { name: 'abu-dhabi', touched_at: ago(78 * DAY) };
+  expect(isStale(worktree({ ...abandoned, sessions: [session({ id: 'a' })] }), NOW)).toBe(false);
+  // An exited session is itself a leftover and says nothing about the worktree.
+  expect(
+    isStale(
+      worktree({
+        ...abandoned,
+        sessions: [session({ id: 'a', live: false, state: 'exited' })],
+      }),
+      NOW,
+    ),
+  ).toBe(true);
+});
+
+test('a missing row has no checkout to date, so it counts as stale unless something is live', () => {
+  const ghost = { name: 'ghost', missing: true, path: null, branch: null, touched_at: null };
+  expect(isStale(worktree(ghost), NOW)).toBe(true);
+  expect(isStale(worktree({ ...ghost, sessions: [session({ id: 'a' })] }), NOW)).toBe(false);
+});
+
+test('formatAge coarsens by the unit the reader cares about at that distance', () => {
+  expect(formatAge(ago(0), NOW)).toBe('now');
+  expect(formatAge(ago(59 * 60_000), NOW)).toBe('now');
+  expect(formatAge(ago(60 * 60_000), NOW)).toBe('1h');
+  expect(formatAge(ago(23 * 3_600_000), NOW)).toBe('23h');
+  expect(formatAge(ago(DAY), NOW)).toBe('1d');
+  expect(formatAge(ago(13 * DAY), NOW)).toBe('13d');
+  expect(formatAge(ago(14 * DAY), NOW)).toBe('2w');
+  expect(formatAge(ago(55 * DAY), NOW)).toBe('7w');
+  expect(formatAge(ago(56 * DAY), NOW)).toBe('1mo');
+  expect(formatAge(ago(78 * DAY), NOW)).toBe('2mo');
+});
+
+test('formatAge has nothing to say about a missing row', () => {
+  expect(formatAge(null, NOW)).toBe('');
+});
+
+const treeOf = (worktrees: WorktreeNode[], unassigned: SessionNode[] = []): Tree => ({
+  projects: [{ name: 'depot', repo: '/repo', dev: true, worktrees }],
+  unassigned_sessions: unassigned,
+  launchers: [],
+});
+
+test('liveWork lists every live session, assigned and unassigned, newest first', () => {
+  const tree = treeOf(
+    [
+      worktree({
+        name: 'main',
+        sessions: [
+          session({ id: 'old', created_at: '2026-09-01T08:00:00Z' }),
+          session({ id: 'dead', created_at: '2026-09-01T23:00:00Z', live: false, state: 'exited' }),
+          session({ id: 'new', created_at: '2026-09-01T20:00:00Z' }),
+        ],
+      }),
+    ],
+    [session({ id: 'stray', tmux_session: 'depot-stray', created_at: '2026-09-01T12:00:00Z' })],
+  );
+
+  const rows = liveWork(tree);
+
+  expect(rows.map((row) => row.session.id)).toEqual(['new', 'stray', 'old']);
+  expect(rows[0]?.title).toBe('claude 2 · main');
+  expect(rows[0]?.meta).toBe('depot');
+  // An unassigned row is named the way the rail names it, and says so.
+  expect(rows[1]?.title).toBe('claude · depot-stray');
+  expect(rows[1]?.meta).toBe('unassigned');
+});
+
+test('liveWork on an empty tree is empty', () => {
+  expect(liveWork(null)).toEqual([]);
+  expect(liveWork(treeOf([worktree({ name: 'quiet' })]))).toEqual([]);
+});
+
+test('recentWorktrees ranks by touch, skipping the stale and the missing', () => {
+  const tree = treeOf([
+    worktree({ name: 'oldest', touched_at: ago(9 * DAY) }),
+    worktree({ name: 'dead', touched_at: ago(40 * DAY) }),
+    worktree({ name: 'ghost', missing: true, path: null, branch: null, touched_at: null }),
+    worktree({ name: 'newest', touched_at: ago(1000) }),
+    worktree({ name: 'middle', touched_at: ago(2 * DAY) }),
+  ]);
+
+  expect(recentWorktrees(tree, NOW).map((row) => row.worktree.name)).toEqual([
+    'newest',
+    'middle',
+    'oldest',
+  ]);
+  expect(recentWorktrees(tree, NOW)[0]?.project).toBe('depot');
+});
+
+test('recentWorktrees is capped so the stage stays a shortcut, not a second rail', () => {
+  const tree = treeOf(
+    Array.from({ length: 8 }, (_, index) =>
+      worktree({ name: `w${index}`, touched_at: ago(index * 1000) }),
+    ),
+  );
+  expect(recentWorktrees(tree, NOW)).toHaveLength(5);
+  expect(recentWorktrees(tree, NOW, 2).map((row) => row.worktree.name)).toEqual(['w0', 'w1']);
 });

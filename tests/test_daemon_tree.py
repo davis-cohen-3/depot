@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
 from depot.config import LaunchPreset, Project
@@ -91,6 +91,9 @@ def test_tree_projects_worktree_and_multiple_sessions_without_semantic_fields(
         worktree = tree.projects[0].worktrees[0]
         assert {item.id for item in worktree.sessions} == {"one", "two"}
         assert worktree.missing is False
+        # Carried through from `discover`, so the rail can age a row without a second call.
+        assert worktree.touched_at is not None
+        assert worktree.touched_at.endswith("+00:00")
         node_fields = {field.name for field in fields(worktree)}
         assert node_fields.isdisjoint({"workspace_id", "memory_initialized", "setup", "archived"})
         assert tree.unassigned_sessions == []
@@ -112,5 +115,24 @@ def test_tree_keeps_unknown_tagged_session_unassigned(tmp_path: Path) -> None:
         assert tree.unassigned_sessions[0].id == "orphan-id"
         assert tree.unassigned_sessions[0].tmux_session == "orphan"
         assert tree.unassigned_sessions[0].kind == "terminal"
+    finally:
+        subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
+
+
+def test_missing_worktree_row_carries_no_touched_at(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    store = Store(tmp_path / "depot.db")
+    store.add_session(replace(session("gone-id", "gone"), worktree="deleted"))
+    socket = f"tree-missing-{tmp_path.name}"
+    tmux.ensure_server(socket)
+    try:
+        tree = build_tree(store, socket, [project], {})
+
+        nodes = {node.name: node for node in tree.projects[0].worktrees}
+        # A missing row has no checkout to date, so it has no age either — the client reads the
+        # null as "stale unless something live is attached".
+        assert nodes["deleted"].missing is True
+        assert nodes["deleted"].touched_at is None
+        assert nodes["main"].touched_at is not None
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)

@@ -45,6 +45,7 @@ class WorktreeNode:
     dirty: bool | None
     ahead: int | None
     behind: int | None
+    touched_at: str | None
     missing: bool
     sessions: list[SessionNode]
     dev_app: DevApp | None
@@ -179,6 +180,7 @@ def build_tree(
                     dirty=worktree.dirty,
                     ahead=worktree.ahead,
                     behind=worktree.behind,
+                    touched_at=worktree.touched_at,
                     missing=False,
                     sessions=attached,
                     dev_app=_dev_projection(socket, project, worktree.name, tags, panes),
@@ -201,6 +203,7 @@ def build_tree(
                     dirty=None,
                     ahead=None,
                     behind=None,
+                    touched_at=None,
                     missing=True,
                     sessions=[
                         projected_sessions[session.id]

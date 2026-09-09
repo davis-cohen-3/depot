@@ -17,6 +17,33 @@ export function byAge(a: SessionNode, b: SessionNode): number {
     : a.created_at.localeCompare(b.created_at);
 }
 
+// A month of no commit and no edit. Measured against the live registry the gap sits in the open:
+// the freshest abandoned worktree was 37 days old, the stalest live one 26.
+export const STALE_AFTER_MS = 30 * 86_400_000;
+
+/** Is this worktree a leftover? A live session at any age says no — an `exited` one is itself a
+ * leftover and says nothing. A `missing` row has no checkout to date, so it counts as stale. */
+export function isStale(worktree: WorktreeNode, now: number): boolean {
+  if (worktree.sessions.some((session) => session.state === 'live')) return false;
+  if (!worktree.touched_at) return true;
+  return now - Date.parse(worktree.touched_at) >= STALE_AFTER_MS;
+}
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+/** The age on a rail row: coarse enough to read at a glance, exact enough to sort a rail by eye. */
+export function formatAge(touchedAt: string | null, now: number): string {
+  if (!touchedAt) return '';
+  const elapsed = now - Date.parse(touchedAt);
+  if (elapsed < HOUR) return 'now';
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`;
+  const days = Math.floor(elapsed / DAY);
+  if (days < 14) return `${days}d`;
+  if (days < 56) return `${Math.floor(days / 7)}w`;
+  return `${Math.floor(days / 30)}mo`;
+}
+
 /** Session id → display label, ordinal-suffixed only where one launcher appears more than once. */
 export function sessionLabels(sessions: readonly SessionNode[]): Map<string, string> {
   const groups = new Map<string, SessionNode[]>();
@@ -81,4 +108,68 @@ export function allSessions(tree: Tree | null): SessionNode[] {
 
 export function findSession(tree: Tree | null, id: string): SessionNode | null {
   return allSessions(tree).find((session) => session.id === id) ?? null;
+}
+
+/** A live session as the empty stage lists it: what to show, and what `onOpenSession` needs. */
+export interface LiveWorkRow {
+  session: SessionNode;
+  label: string;
+  title: string;
+  meta: string;
+}
+
+/** Every live session in the tree, assigned and unassigned alike, newest first. What the stage
+ *  shows when nothing is selected: the work actually running, not an instruction to go find it. */
+export function liveWork(tree: Tree | null): LiveWorkRow[] {
+  if (!tree) return [];
+  const rows: LiveWorkRow[] = [];
+  for (const project of tree.projects) {
+    for (const worktree of project.worktrees) {
+      const labels = sessionLabels(worktree.sessions);
+      for (const session of worktree.sessions) {
+        if (session.state !== 'live') continue;
+        const label = labels.get(session.id) ?? session.launcher;
+        rows.push({
+          session,
+          label,
+          title: paneTitle('terminal', label, worktree.name),
+          meta: project.name,
+        });
+      }
+    }
+  }
+  for (const session of tree.unassigned_sessions) {
+    if (session.state !== 'live') continue;
+    // The rail passes the same label for an unassigned row, so both surfaces name it identically.
+    const label = unassignedLabel(session);
+    rows.push({ session, label, title: label, meta: 'unassigned' });
+  }
+  return rows.sort((a, b) => byAge(b.session, a.session));
+}
+
+const touchedMs = (worktree: WorktreeNode) =>
+  worktree.touched_at ? Date.parse(worktree.touched_at) : 0;
+
+/** A worktree as the empty stage lists it, paired with the project it belongs to. */
+export interface RecentWorktree {
+  project: string;
+  worktree: WorktreeNode;
+}
+
+/** The worktrees worth going back to: still alive, still checked out, most recently touched
+ *  first. Capped, because this is a shortcut into the work and not a second rail. */
+export function recentWorktrees(tree: Tree | null, now: number, limit = 5): RecentWorktree[] {
+  if (!tree) return [];
+  return (
+    tree.projects
+      .flatMap((project) =>
+        project.worktrees
+          .filter((worktree) => !worktree.missing && !isStale(worktree, now))
+          .map((worktree) => ({ project: project.name, worktree })),
+      )
+      // Parsed rather than compared lexically: `touched_at` is ISO-8601 UTC but not fixed-width —
+      // a whole-second commit time carries no fractional part, an mtime does.
+      .sort((a, b) => touchedMs(b.worktree) - touchedMs(a.worktree))
+      .slice(0, limit)
+  );
 }
