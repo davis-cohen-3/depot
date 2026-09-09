@@ -80,11 +80,11 @@ missing: any pane reading, so there is no "which agent needs me" signal
     `DEPOT_TS_OWNER_LOGIN` set — every other path takes `_run_single` and serves one app.
   - **D6 — create blocks on `setup_cmd`. APPROACH CHOSEN, not yet specced.** See
     [`setup-as-a-session/thoughts.md`](./setup-as-a-session/thoughts.md): setup runs as a tagged
-    tmux session, create returns once `git worktree add` succeeds. The brainstorm also found the
-    audit's harm mis-stated — the work survives a client disconnect, so this is observability,
-    not corruption — and named the pain the audit missed: the retry after a timeout hits a 409
-    while setup is still in flight. Next step is `grill-me` on the open questions there, not a
-    build run. Resurfaced by desktop-flow 01's late-create edge (`desktop-flow/thoughts.md` 36).
+    tmux session on the dev-app pattern (tagged, no store row), create returns once
+    `git worktree add` succeeds. The brainstorm found the audit's harm mis-stated — the work
+    survives a client disconnect, so this is observability, not corruption. Grilled to a settled
+    shape on 2026-09-09; every open question is closed and the file carries a **Resolved shape**
+    section. Next step is `write-plan`, not a build run. Resurfaced by desktop-flow 01's late-create edge (`desktop-flow/thoughts.md` 36).
   - **D7 — reconcile is boot-only. CLOSED, won't fix (2026-09-09, Davis).** The audit's framing
     made this sound broader than it is. Three cases hide inside "ended outside Depot", and only
     one is D7:
