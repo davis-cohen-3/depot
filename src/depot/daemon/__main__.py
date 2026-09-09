@@ -9,6 +9,7 @@ import sys
 import uvicorn
 from uvicorn import Config, Server
 
+from depot.daemon.app import build_pair
 from depot.daemon.env import REMOTE_GATEWAY_PORT, DaemonEnv, resolve_env
 
 
@@ -23,19 +24,13 @@ def _run_single(env: DaemonEnv, *, gateway: bool, reload: bool) -> None:
 
 
 async def _run_pair(env: DaemonEnv) -> None:
+    # Built here rather than named as import strings: uvicorn would call each factory itself,
+    # giving the two listeners separate buses and lock sets, so a launch or trash from the phone
+    # never reached a desktop tab and the trash-vs-dev-start exclusion held only within one.
+    loopback, gateway = build_pair(env)
     configs = [
-        Config(
-            "depot.daemon.app:create_default_app",
-            factory=True,
-            host="127.0.0.1",
-            port=env.port,
-        ),
-        Config(
-            "depot.daemon.app:create_default_gateway_app",
-            factory=True,
-            host="127.0.0.1",
-            port=REMOTE_GATEWAY_PORT,
-        ),
+        Config(loopback, host="127.0.0.1", port=env.port),
+        Config(gateway, host="127.0.0.1", port=REMOTE_GATEWAY_PORT),
     ]
     await asyncio.gather(*(Server(config).serve() for config in configs))
 
