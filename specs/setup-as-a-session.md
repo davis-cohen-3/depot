@@ -6,7 +6,6 @@ hotspots: [terminal-ws, trash]
 
 # Run `setup_cmd` as a tagged tmux session instead of inside the create request
 
-Planning thread: [`setup-as-a-session.thoughts.md`](./setup-as-a-session.thoughts.md).
 Origin: D6 of the [2026-09-08 audit](./backend-audit-2026-09-08.md).
 
 ## Problem / Solution / User stories
@@ -39,7 +38,7 @@ changing the shape here. This was chosen over modelling it
 as a `Session` because a `Session` that self-reaps on success leaves its store row behind with
 the tmux session gone, which `tree.py` renders `state="missing"` and only `reconcile` clears —
 and reconcile is boot-only (D7, closed won't-fix). That would have manufactured a permanent
-`missing` row on every worktree creation. See thoughts 14–16.
+`missing` row on every worktree creation.
 
 Key design decisions:
 
@@ -90,7 +89,8 @@ Key design decisions:
   - A project with no `setup_cmd` launches no session; create returns `setup_session: None` and
     the worktree is ready at once.
   - If `tmux.new_session` fails, the worktree has already been created. Do **not** roll it back
-    (setup failure has never rolled back — thoughts 11); return the worktree with
+    (setup failure has never rolled back: `create_worktree` already returns `(False, …)` on a
+    nonzero exit while `add_worktree` has succeeded); return the worktree with
     `setup_session: None` and log. A user sees a ready worktree that was not set up, which is
     the pre-existing failure mode, not a new one.
   - A failed setup is fixed by hand from its surviving dead pane. There is no retry endpoint.
@@ -141,13 +141,16 @@ whichever lands second rather than reconciling two generated diffs by hand.
 
 ## Out of scope
 
-- **A setup re-run endpoint.** Setup remains create-only (thoughts 10). A failed setup is fixed
-  by hand.
+- **A setup re-run endpoint.** Setup remains create-only. The scripts are written idempotently
+  (guarded `if [ ! -f ]` branches) so a re-run endpoint was tempting, but it widens D6 into a
+  feature and needs its own concurrency rule. A failed setup is fixed by hand.
 - **Rolling a worktree back when setup fails.** Today's behaviour — the worktree stays — is
-  preserved deliberately (thoughts 11).
+  preserved deliberately. Rejected as alternatives: trash-and-recreate, which routes an
+  `npm install` hiccup through the one destructive path; and removing the worktree on failure,
+  which discards a checkout you may want.
 - **Changing the 409 on create.** Once create returns in seconds there is no timeout and so no
-  retry storm; a request for a worktree that genuinely exists should still 409 (thoughts,
-  grilling preamble).
+  retry storm; a request for a worktree that genuinely exists should still 409. It deserves a
+  message naming the in-flight setup, but that is cosmetic, not the fix.
 - **Streaming setup output over HTTP.** The pane *is* the stream; attach to it.
 - **Auto-opening the setup pane on worktree selection.** desktop-flow 01 opens
   `WorktreeNode.sessions`, and setup is deliberately not one. Revisit only if watching a create
@@ -191,13 +194,39 @@ whichever lands second rather than reconciling two generated diffs by hand.
 
 ## Resolved decisions
 
-- Setup is **create-only**, never re-runnable (thoughts 10).
-- A failed setup is **fixed by hand** from its dead pane; no retry, no rollback (thoughts 11).
-- The **600 s cap survives**, expressed as `timeout 600` in the launched command (thoughts 13).
-- The session **self-reaps on exit 0**; reaping never happens during a tree build, which must
-  stay a read path (thoughts 14).
-- Setup is **not a `Session`** and gets no `SessionKind` value, no store row and no glossary
-  amendment (thoughts 16).
-- Create **returns the setup session name** so a client can attach without refetching the tree
-  (thoughts 17).
-- Trash **kills** the setup session rather than refusing like a live dev app (thoughts 20).
+Settled during planning. Do **not** re-litigate; each records what it beat.
+
+- Setup is **create-only**, never re-runnable. Beat a first-class `POST .../setup` endpoint
+  (widens D6 into a feature, needs its own concurrency rule) and "shape it so a re-run is
+  additive later".
+- A failed setup is **fixed by hand** from its surviving dead pane — no retry, no rollback. Beat
+  trash-and-recreate and rolling the worktree back, both above.
+- The **600 s cap survives** as `timeout 600` in the launched command. Beat dropping the cap
+  (matches the dev-server precedent, but then nothing separates hung from slow) and a
+  per-project `setup_timeout` (config surface for a number never tuned).
+- The session **self-reaps on exit 0**. Beat reaping during `build_tree`, which would make
+  `/api/tree` a write path — the same objection that closed audit D7.
+- Setup is **not a `Session`**: no `SessionKind` value, no store row, no glossary amendment.
+  This was specced the other way first and it was disqualifying — a `Session` that self-reaps
+  leaves its store row with the tmux session gone, which the tree renders `missing` and only
+  `reconcile` clears; since D7 is closed won't-fix, that manufactures a stale row on every
+  worktree creation. Beat also: closing the row from the launched shell string (a SQLite write
+  in a shell string is a worse seam than the reaping), never self-reaping and filtering
+  successful sessions out of the tree (tmux sessions and open rows accumulate invisibly), and
+  reopening D7 with this as the forcing case. Generalised as
+  [ADR 0005](../agent_docs/adr/0005-tagged-tmux-runs-that-are-not-sessions.md).
+- Create **returns the setup session name** so a client attaches without refetching the tree.
+  Beat leaving the response untouched, and adding a readiness field duplicating what the tree
+  owns.
+- Trash **kills** the setup session rather than refusing like a live dev app. Beat blocking with
+  a `409 setup_running` (a wedged setup would then block the one path you would use to escape
+  it) and blocking with a force override (a second destructive entry point into a hotspot).
+
+Two premises corrected during planning, recorded because they are load-bearing:
+
+- **No setup script runs git.** `add_worktree` does the `git fetch origin --prune` and branches
+  from `origin/main` *before* `setup_cmd`, so a worktree is git-correct the moment create
+  returns and only its runnability is outstanding.
+- **The audit's harm was mis-stated.** `create_worktree` runs in `asyncio.to_thread` and a client
+  disconnect does not cancel it, so setup completes and the worktree becomes usable. What is
+  lost is the response, not the work.
