@@ -178,34 +178,51 @@ class Ok:
     ok: bool
 
 
+@dataclass(frozen=True)
+class SharedState:
+    """Process-wide state every listener must see one copy of.
+
+    Depot serves two applications from one process (loopback and gateway, see
+    ``depot.daemon.__main__``).  A per-application bus would deliver a phone's ``tree_changed``
+    only to phone tabs, and a per-application lock set would leave the trash-vs-dev-start
+    exclusion holding within a listener but not across the pair.
+    """
+
+    bus: EventBus
+    worktree_locks: dict[tuple[str, str], asyncio.Lock]
+    dev_locks: dict[str, asyncio.Lock]
+
+    @classmethod
+    def create(cls) -> SharedState:
+        return cls(bus=EventBus(), worktree_locks={}, dev_locks={})
+
+    def worktree_lock(self, project: str, worktree: str) -> asyncio.Lock:
+        key = (project, worktree)
+        lock = self.worktree_locks.get(key)
+        if lock is None:
+            lock = self.worktree_locks[key] = asyncio.Lock()
+        return lock
+
+    def dev_lock(self, project: str) -> asyncio.Lock:
+        lock = self.dev_locks.get(project)
+        if lock is None:
+            lock = self.dev_locks[project] = asyncio.Lock()
+        return lock
+
+
 def create_app(
-    env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
+    env: DaemonEnv,
+    projects_path: Path | None = None,
+    web_dist: Path | None = None,
+    shared: SharedState | None = None,
 ) -> FastAPI:
     registry_path = projects_path or env.config_path
     dist = web_dist or DEFAULT_WEB_DIST
-    bus = EventBus()
-    worktree_locks: dict[tuple[str, str], asyncio.Lock] = {}
-    dev_locks: dict[str, asyncio.Lock] = {}
+    shared_state = shared or SharedState.create()
+    bus = shared_state.bus
 
     def store() -> Store:
         return Store(env.state_dir / "depot.db")
-
-    def lock_for(
-        mapping: dict[tuple[str, str], asyncio.Lock], project: str, worktree: str
-    ) -> asyncio.Lock:
-        key = (project, worktree)
-        lock = mapping.get(key)
-        if lock is None:
-            lock = asyncio.Lock()
-            mapping[key] = lock
-        return lock
-
-    def dev_lock_for(project: str) -> asyncio.Lock:
-        lock = dev_locks.get(project)
-        if lock is None:
-            lock = asyncio.Lock()
-            dev_locks[project] = lock
-        return lock
 
     def project_or_404(name: str) -> Project:
         project = next((item for item in load_projects(registry_path) if item.name == name), None)
@@ -254,6 +271,7 @@ def create_app(
         yield
 
     app = FastAPI(lifespan=lifespan)
+    app.state.shared = shared_state
     app.add_middleware(
         OriginHostGuard,
         allowed_origins=env.allowed_origins,
@@ -305,7 +323,7 @@ def create_app(
             pane = tmux.pane_state(env.socket, session.tmux_session)
             return session, "exited" if pane is not None and pane.dead else "live"
 
-        async with lock_for(worktree_locks, body.project, body.worktree):
+        async with shared_state.worktree_lock(body.project, body.worktree):
             session, state = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return SessionNode(**asdict(session), live=True, state=state)
@@ -367,7 +385,7 @@ def create_app(
                 missing=False,
             )
 
-        async with lock_for(worktree_locks, project.name, name):
+        async with shared_state.worktree_lock(project.name, name):
             result = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return result
@@ -430,10 +448,10 @@ def create_app(
             manifest.delete_sessions_for(project, worktree)
             manifest.delete_dev_port(project, worktree)
 
-        async with lock_for(worktree_locks, project, worktree):
+        async with shared_state.worktree_lock(project, worktree):
             # Dev-app starts hold only dev_locks[project]; take it too so one cannot slip in
             # between the dev_session_live check and the force-remove.
-            async with dev_lock_for(project):
+            async with shared_state.dev_lock(project):
                 await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return Ok(ok=True)
@@ -515,7 +533,7 @@ def create_app(
             )
             return StartedDevApp(session=result, port=port, state="live")
 
-        async with dev_lock_for(project):
+        async with shared_state.dev_lock(project):
             result = await asyncio.to_thread(blocking)
         bus.publish({"type": "tree_changed"})
         return result
@@ -639,19 +657,23 @@ def _viewable(socket: str, target: str) -> bool:
 
 
 def create_gateway_app(
-    env: DaemonEnv, projects_path: Path | None = None, web_dist: Path | None = None
+    env: DaemonEnv,
+    projects_path: Path | None = None,
+    web_dist: Path | None = None,
+    shared: SharedState | None = None,
 ) -> FastAPI:
     """Build the owner-authenticated application exposed through Tailscale Serve.
 
     The gateway has its own loopback listener (see ``depot.daemon.__main__``).  It shares the
-    operational application factory and state, but its outermost middleware requires the exact
-    identity asserted by Tailscale Serve before any route, shell asset, or WebSocket handshake is
-    reached.
+    operational application factory, and shares its state whenever a ``shared`` is passed --
+    which ``build_pair`` does, so the two listeners served together are one control plane.  Its
+    outermost middleware requires the exact identity asserted by Tailscale Serve before any
+    route, shell asset, or WebSocket handshake is reached.
     """
 
     if env.ts_owner_login is None:
         raise ValueError("DEPOT_TS_OWNER_LOGIN is required for the remote gateway")
-    app = create_app(env, projects_path=projects_path, web_dist=web_dist)
+    app = create_app(env, projects_path=projects_path, web_dist=web_dist, shared=shared)
     app.add_middleware(TailscaleIdentityGuard, owner_login=env.ts_owner_login)
     return app
 
@@ -717,6 +739,15 @@ def _apply_control_frame(bridge: PtyBridge, text: str) -> None:
         return
     if 1 <= cols <= 1000 and 1 <= rows <= 1000:
         bridge.resize(cols=cols, rows=rows)
+
+
+def build_pair(env: DaemonEnv) -> tuple[FastAPI, FastAPI]:
+    """The loopback and gateway listeners, sharing one bus and one set of locks."""
+    shared = SharedState.create()
+    return (
+        create_app(env, shared=shared),
+        create_gateway_app(env, shared=shared),
+    )
 
 
 def create_default_app() -> FastAPI:

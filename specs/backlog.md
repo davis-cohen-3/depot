@@ -17,7 +17,7 @@ trash, active-work stage) spec merged as #36, `status: ready`, one build run.
 **Backend status.** The [2026-09-08 audit](./backend-audit-2026-09-08.md) found the backend
 meets its user-facing requirements R1–R9 and that prod is healthy. Its four daily-use defects
 D1–D4 are fixed and merged (#30, #32); D11 went with the shell rebuild. Still open from that
-audit: D5, D6, D7, D9, D10 — the *backend residuals* seed below. Deliberately absent, not
+audit: D6, D7, D9, D10 — the *backend residuals* seed below (D5 is fixed). Deliberately absent, not
 missing: any pane reading, so there is no "which agent needs me" signal
 (`desktop-flow/thoughts.md` 5).
 
@@ -67,13 +67,14 @@ missing: any pane reading, so there is no "which agent needs me" signal
 
 - **Backend residuals from the [2026-09-08 audit](./backend-audit-2026-09-08.md).** Verified
   still present on `main` at `cc330cd`:
-  - **D5 — two app instances, two event buses.** `create_app` builds its own `EventBus` and lock
-    dicts (`src/depot/daemon/app.py`), and `__main__` serves the loopback (33768) and gateway
-    (33767) apps from two factories under one `asyncio.gather`. A launch or trash made from the
-    phone never pushes `tree_changed` to a desktop tab (and vice versa), and the trash-vs-dev-start
-    exclusion documented as a TOCTOU guard does not hold across the two listeners. Shape of the
-    fix: build the bus and the lock sets once and hand them to both factories. Small, and the one
-    residual that affects daily desktop+phone use.
+  - **D5 — two app instances, two event buses. FIXED.** `create_app` built its own `EventBus`
+    and lock dicts, and `__main__` served the loopback (33768) and gateway (33767) apps from two
+    import-string factories under one `asyncio.gather`, so uvicorn called each factory itself. A
+    launch or trash made from the phone never pushed `tree_changed` to a desktop tab, and the
+    trash-vs-dev-start exclusion held only within a listener. Now a `SharedState` (bus + both
+    lock sets) is built once by `build_pair` and handed to both factories, which `_run_pair`
+    serves as instances. Note the bug only ever reproduced under `prod` with `DEPOT_TS_OWNER_LOGIN`
+    set — every other path takes `_run_single` and serves one app.
   - **D6 — create blocks on `setup_cmd`.** `POST /api/worktrees` returns only after `setup_cmd`
     finishes (up to 600 s, buffered on purpose); a phone client times out and the worktree exists
     half set-up with nothing in the tree saying so. Resurfaced by desktop-flow 01's late-create
