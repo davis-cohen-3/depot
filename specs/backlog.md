@@ -79,7 +79,7 @@ missing: any pane reading, so there is no "which agent needs me" signal
     whichever listener starts first. Note the bug only ever reproduced under `prod` with
     `DEPOT_TS_OWNER_LOGIN` set — every other path takes `_run_single` and serves one app.
   - **D6 — create blocks on `setup_cmd`. APPROACH CHOSEN, not yet specced.** See
-    [`setup-as-a-session/thoughts.md`](./setup-as-a-session/thoughts.md): setup runs as a tagged
+    [`setup-as-a-session.thoughts.md`](./setup-as-a-session.thoughts.md): setup runs as a tagged
     tmux session on the dev-app pattern (tagged, no store row), create returns once
     `git worktree add` succeeds. The brainstorm found the audit's harm mis-stated — the work
     survives a client disconnect, so this is observability, not corruption. Grilled to a settled
