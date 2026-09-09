@@ -4,6 +4,34 @@ Commitments Depot intends to keep but that have no active spec yet. Each entry i
 a future `brainstorm → grill-me → write-plan` pass, not a design. The historical Textual-era
 write-ups these came from (`docs/roadmap/`, removed 2026-07-22) live in git history.
 
+## Where things stand, and what is next (2026-09-08)
+
+A snapshot taken after the first two steps of the [desktop flow](./desktop-flow/README.md)
+epic. Every item is a merged fact, an active spec, or a seed further down this file; reorder
+freely.
+
+**Done today.** desktop-flow 01 (the stage belongs to the selected worktree) merged as #35 and
+deployed to prod. desktop-flow 02 (worktree lifecycle: staleness, stale grouping, guarded bulk
+trash, active-work stage) spec merged as #36, `status: ready`, one build run.
+
+**Backend status.** The [2026-09-08 audit](./backend-audit-2026-09-08.md) found the backend
+meets its user-facing requirements R1–R9 and that prod is healthy. Its four daily-use defects
+D1–D4 are fixed and merged (#30, #32); D11 went with the shell rebuild. Still open from that
+audit: D5, D6, D7, D9, D10 — the *backend residuals* seed below. Deliberately absent, not
+missing: any pane reading, so there is no "which agent needs me" signal
+(`desktop-flow/thoughts.md` 5).
+
+**Suggested order.**
+1. Build desktop-flow 02 — [`02-worktree-lifecycle.md`](./desktop-flow/02-worktree-lifecycle.md),
+   four checkpoints in one run.
+2. Live with 01+02, then decide the *deferred navigation chrome* seed: its own spec, or drop it.
+3. D5 from the *backend residuals* seed — the one that breaks "phone and desktop see the same
+   thing", and small.
+4. The *PR create/status* investigation below — the largest orphaned commitment, and the audit
+   suspects other cutover casualties beside it.
+5. Hygiene: the *spec status drift* seed, and removing the merged desktop-flow worktrees and
+   branches.
+
 - **Unify the two conflict-detail discriminators.** Depot's 409 bodies use two different keys for
   the same idea: trash and project-add discriminate on `code`, dev-app start on `reason`
   (`src/depot/daemon/app.py`, models `TrashConflictBody` / `ProjectConflictBody` /
@@ -36,6 +64,38 @@ write-ups these came from (`docs/roadmap/`, removed 2026-07-22) live in git hist
   step is diffing `main`'s wired surface against the cutover's, not picking restore-vs-delete.
   Worth considering alongside it: a gate check for unreferenced production modules, which would
   have caught this automatically.
+
+- **Backend residuals from the [2026-09-08 audit](./backend-audit-2026-09-08.md).** Verified
+  still present on `main` at `cc330cd`:
+  - **D5 — two app instances, two event buses.** `create_app` builds its own `EventBus` and lock
+    dicts (`src/depot/daemon/app.py`), and `__main__` serves the loopback (33768) and gateway
+    (33767) apps from two factories under one `asyncio.gather`. A launch or trash made from the
+    phone never pushes `tree_changed` to a desktop tab (and vice versa), and the trash-vs-dev-start
+    exclusion documented as a TOCTOU guard does not hold across the two listeners. Shape of the
+    fix: build the bus and the lock sets once and hand them to both factories. Small, and the one
+    residual that affects daily desktop+phone use.
+  - **D6 — create blocks on `setup_cmd`.** `POST /api/worktrees` returns only after `setup_cmd`
+    finishes (up to 600 s, buffered on purpose); a phone client times out and the worktree exists
+    half set-up with nothing in the tree saying so. Resurfaced by desktop-flow 01's late-create
+    edge (`desktop-flow/thoughts.md` 36).
+  - **D7 — reconcile is boot-only.** A session ended outside Depot (`tmux kill-session`, a reboot)
+    stays `missing` until a daemon restart or a manual close.
+  - **D9 / D10 (low).** `discover` adopts any git checkout under `worktree_root` without checking
+    it belongs to `repo`; `make check` before `make setup` dies in `contract-check` with a
+    missing-binary error instead of "run make setup".
+  - Note for whoever touches `/api/tree` next: desktop-flow 02 adds one git subprocess per
+    worktree (`touched_at`) on top of D4's one-call-per-worktree fix — fine at ~27 worktrees.
+
+- **Deferred navigation chrome** (`desktop-flow/thoughts.md` 29): the ⌘K palette, keyboard
+  traversal of the rail, a rail filter, collapsible projects. Parked until desktop-flow 01+02 have
+  been lived with: a palette over a pruned, readable rail of ~5 rows may be ceremony. Revisit as
+  its own spec only if moving around still feels slow.
+
+- **Spec status drift (audit D8 class).** `fix-audit-d1-d4.md` still reads `status: ready` though
+  it merged as #30; every `control-plane-v1` and `agent-dashboard` sub-spec reads `ready` though
+  the former is built and merged and the latter superseded. A `docs-drift` pass plus status
+  flips; worth considering a gate check that a spec marked `ready` or `building` is not already
+  behind a merged PR.
 
 - **Shell follow-ups (from the [shell rebuild](./shell-rebuild/README.md) epic).** Two pieces the
   rebuild deliberately left out: a **file browser** — the daemon has no directory-listing endpoint,
