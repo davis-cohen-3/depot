@@ -1,5 +1,5 @@
 ---
-status: ready        # resolved; no open decision
+status: superseded        # resolved; no open decision
 tier: T3
 hotspots: []
 ---

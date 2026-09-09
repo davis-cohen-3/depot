@@ -1,5 +1,5 @@
 ---
-status: done        # draft → ready → building → done   (see README.md)
+status: done        # draft → ready → building → done | superseded  (see README.md)
 tier: T2             # T0 | T1 | T2 | T3
 hotspots: [terminal-ws, trash, prod-deploy]
 ---

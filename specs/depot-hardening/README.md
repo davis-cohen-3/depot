@@ -1,5 +1,5 @@
 ---
-status: draft
+status: superseded
 tier: T3
 hotspots: [auth, migrations, destructive-lifecycle, process-lifecycle]
 ---

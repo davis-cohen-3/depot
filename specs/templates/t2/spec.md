@@ -2,7 +2,7 @@
      delete this comment. Every field pre-answers a question the absent builder would hit; the
      parenthetical labels are the guidance. Collapse to goal+acceptance+one-pointer for T1. -->
 ---
-status: ready        # draft → ready → building → done   (see ../../README.md)
+status: ready        # draft → ready → building → done | superseded  (see ../../README.md)
 tier: T2             # T0 | T1 | T2 | T3                  (see ../../README.md → Right-sizing)
 hotspots: [outbound-send]   # any of: migrations, auth, payments, outbound-send, prod-deploy, spend
 ---

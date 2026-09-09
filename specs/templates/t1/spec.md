@@ -5,7 +5,7 @@
      specs/<slug>.md. The moment there's a real design fork or >1 ordered task, it's a T2
      (../t2/spec.md), not a padded T1. -->
 ---
-status: ready        # draft → ready → building → done   (see ../../README.md)
+status: ready        # draft → ready → building → done | superseded  (see ../../README.md)
 tier: T1             # T0 | T1 | T2 | T3                  (see ../../README.md → Right-sizing)
 hotspots: []         # none here; if a hotspot IS touched it never scales down — see CLAUDE.md
 ---

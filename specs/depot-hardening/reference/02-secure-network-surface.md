@@ -1,5 +1,5 @@
 ---
-status: ready        # D1 resolved → ADR 0002 (Tailscale identity, fail closed)
+status: superseded        # D1 resolved → ADR 0002 (Tailscale identity, fail closed)
 tier: T3
 hotspots: [auth]
 ---

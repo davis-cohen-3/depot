@@ -1,5 +1,5 @@
 ---
-status: ready        # resolved design, no open decision
+status: superseded        # resolved design, no open decision
 tier: T3
 hotspots: [migrations]
 ---
