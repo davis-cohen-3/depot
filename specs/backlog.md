@@ -17,8 +17,8 @@ trash, active-work stage) spec merged as #36, `status: ready`, one build run.
 **Backend status.** The [2026-09-08 audit](./backend-audit-2026-09-08.md) found the backend
 meets its user-facing requirements R1–R9 and that prod is healthy. Its four daily-use defects
 D1–D4 are fixed and merged (#30, #32); D11 went with the shell rebuild. Still open from that
-audit: **D6 and D7 only** — the *backend residuals* seed below; D5, D8, D9 and D10 are fixed
-(#39, #40), and both remaining ones are design forks rather than pending work. Deliberately absent, not
+audit: **D6 only** — the *backend residuals* seed below. D5, D8, D9 and D10 are fixed (#39,
+#40); D7 was closed won't-fix after a brainstorm found its common case already correct. Deliberately absent, not
 missing: any pane reading, so there is no "which agent needs me" signal
 (`desktop-flow/thoughts.md` 5).
 
@@ -82,8 +82,24 @@ missing: any pane reading, so there is no "which agent needs me" signal
     finishes (up to 600 s, buffered on purpose); a phone client times out and the worktree exists
     half set-up with nothing in the tree saying so. Resurfaced by desktop-flow 01's late-create
     edge (`desktop-flow/thoughts.md` 36).
-  - **D7 — reconcile is boot-only.** A session ended outside Depot (`tmux kill-session`, a reboot)
-    stays `missing` until a daemon restart or a manual close.
+  - **D7 — reconcile is boot-only. CLOSED, won't fix (2026-09-09, Davis).** The audit's framing
+    made this sound broader than it is. Three cases hide inside "ended outside Depot", and only
+    one is D7:
+    - *An agent exits on its own* — the common case, and already correct. `ensure_server` sets
+      `remain-on-exit on` server-wide, so the session survives with a dead pane, and `build_tree`
+      derives `exited` from `tmux.pane_states` on every request rather than from the store.
+      Nothing is stale.
+    - *The tmux server dies, or the box reboots* — the daemon goes with it and launchd restarts
+      it, so boot reconcile is exactly the right trigger. Already self-healing.
+    - *`tmux kill-session` while both the server and daemon keep running* — the only real D7. The
+      row renders as `missing` with `live=False`, which is honest rather than wrong: a session
+      Depot knows of and cannot see. The cost is one manual close, occasionally.
+    Rejected on cost: periodic reconcile is not a read. It adopts unknown tagged sessions (with
+    empty `project`/`worktree`) and reopens renamed ones, so polling it turns a boot-time
+    write path into a recurring one to remove a row the user can close in a click.
+    **The load-bearing assumption is `remain-on-exit on`.** If that is ever turned off, the first
+    case collapses into the third — agents exiting would leave stale rows on every run — and this
+    decision must be revisited, not inherited.
   - **D9 — foreign checkouts adopted. FIXED.** `_status` now refuses a directory whose git
     common dir is not the project's, covering `discover` and `status_of` at once. Davis's call:
     skip silently — a foreign directory is simply not a worktree. Note two tests had built their
