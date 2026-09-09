@@ -1,6 +1,7 @@
 .claude/settings.local.json
 CLAUDE.local.md
 .handoffs/
+.workspace/
 node_modules/
 .DS_Store
 
