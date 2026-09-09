@@ -12,26 +12,36 @@ from depot.daemon.env import DaemonEnv
 from depot.daemon.store import Store
 
 
-def make_worktree(root: Path, name: str) -> Path:
+def make_worktree(repo: Path, root: Path, name: str) -> Path:
+    """A real linked worktree of `repo`.
+
+    `discover` refuses a checkout whose git common dir is not the project's, so a standalone
+    `git init` under the root is invisible to the tree (audit D9) and cannot stand in here.
+    """
+    if not repo.exists():
+        repo.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "trunk", str(repo)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "--allow-empty",
+                "-q",
+                "-m",
+                "init",
+            ],
+            check=True,
+        )
+    root.mkdir(parents=True, exist_ok=True)
     path = root / name
-    path.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
     subprocess.run(
-        [
-            "git",
-            "-C",
-            str(path),
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "user.name=t",
-            "commit",
-            "--allow-empty",
-            "-q",
-            "-m",
-            "init",
-        ],
-        check=True,
+        ["git", "-C", str(repo), "worktree", "add", "-q", "-b", name, str(path)], check=True
     )
     return path
 
@@ -73,7 +83,7 @@ def make_env(tmp_path: Path) -> DaemonEnv:
 
 def test_tree_and_session_routes_use_operational_contract(tmp_path: Path) -> None:
     root = tmp_path / "worktrees"
-    make_worktree(root, "main")
+    make_worktree(tmp_path / "repo", root, "main")
     registry = write_registry(tmp_path, root)
     env = make_env(tmp_path)
 
