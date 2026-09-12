@@ -78,10 +78,13 @@ missing: any pane reading, so there is no "which agent needs me" signal
     that first pass and fixed after: `SharedState.claim_boot()` gives the whole lifespan body to
     whichever listener starts first. Note the bug only ever reproduced under `prod` with
     `DEPOT_TS_OWNER_LOGIN` set — every other path takes `_run_single` and serves one app.
-  - **D6 — create blocks on `setup_cmd`.** `POST /api/worktrees` returns only after `setup_cmd`
-    finishes (up to 600 s, buffered on purpose); a phone client times out and the worktree exists
-    half set-up with nothing in the tree saying so. Resurfaced by desktop-flow 01's late-create
-    edge (`desktop-flow/thoughts.md` 36).
+  - **D6 — create blocks on `setup_cmd`. APPROACH CHOSEN, not yet specced.** See
+    [`setup-as-a-session.md`](./setup-as-a-session.md) (`status: ready`): setup runs as a tagged
+    tmux session on the dev-app pattern (tagged, no store row), create returns once
+    `git worktree add` succeeds. The brainstorm found the audit's harm mis-stated — the work
+    survives a client disconnect, so this is observability, not corruption. Grilled to a settled
+    shape on 2026-09-09; every open question is closed and the file carries a **Resolved shape**
+    section. Next step is `write-plan`, not a build run. Resurfaced by desktop-flow 01's late-create edge (`desktop-flow/thoughts.md` 36).
   - **D7 — reconcile is boot-only. CLOSED, won't fix (2026-09-09, Davis).** The audit's framing
     made this sound broader than it is. Three cases hide inside "ended outside Depot", and only
     one is D7:
@@ -123,6 +126,19 @@ missing: any pane reading, so there is no "which agent needs me" signal
   `specs/templates/` now claims to be awaiting a build run. Residual: the gate check this seed
   suggested — that a spec marked `ready` or `building` is not already behind a merged PR — is not
   built, so nothing stops the drift recurring.
+
+- **`.claude/` here is a stale harness travel — owned by harness task T2.1, not by depot.**
+  Found 2026-09-09 while planning D6. Depot's `.claude/skills/` still tells planning runs to
+  write `specs/<slug>.thoughts.md`, which `.claude/rules/specs.md` in the same tree calls
+  retired. The harness (`davis-cohen-3/agentic-engineering-harness`) is **already correct**:
+  `core/skills/{brainstorm,grill,write-plan}` all write `.workspace/LOG.md`, and `grill-me` —
+  the name depot still carries — lives in `packs/retired/`. So there is nothing to fix upstream;
+  depot simply has not re-adopted. The migration belongs to that repo's
+  `specs/harness-standardization/` epic (task **T2.1**; the older `07-migrate-depot.md` is
+  banner-marked superseded, evidence still good). Do not re-travel `.claude/` ad hoc — that
+  creates the third mirror T2.1 exists to collapse. Depot's *artifacts* were already brought
+  into line by hand (the thoughts file retired, `.workspace/LOG.md` and `MISSION.md` in use);
+  only the skill copies are stale.
 
 - **Shell follow-ups (from the [shell rebuild](./shell-rebuild/README.md) epic).** Two pieces the
   rebuild deliberately left out: a **file browser** — the daemon has no directory-listing endpoint,
