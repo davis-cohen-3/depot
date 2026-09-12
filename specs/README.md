@@ -105,6 +105,12 @@ Each spec carries `status:` in frontmatter, moving `draft → ready → building
 - **building** — a run is executing it.
 - **done** — shipped and verified.
 
+One status sits outside that line:
+
+- **superseded** — abandoned, or replaced by a later epic; never shipped. Distinct from `done`,
+  which asserts the work landed. A spec left at `ready` after its epic was replaced reads as
+  work still waiting to be built, and an agent picking the next task will believe it (audit D8).
+
 Status lives in frontmatter rather than `active/`+`done/` folders so a spec's history stays in
 one file and `git log` is the audit trail.
 

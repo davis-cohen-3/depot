@@ -1,5 +1,5 @@
 ---
-status: ready        # D2 resolved → ADR 0003 (parser tolerance, opaque section bodies)
+status: superseded        # D2 resolved → ADR 0003 (parser tolerance, opaque section bodies)
 tier: T3
 hotspots: []
 ---

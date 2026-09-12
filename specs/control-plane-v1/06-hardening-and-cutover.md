@@ -1,6 +1,6 @@
 <!-- Sub-spec of ./README.md. One build run; depends on 01–05. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [auth, exposure, process-lifecycle, deployment]
 ---

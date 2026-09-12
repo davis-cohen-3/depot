@@ -1,6 +1,6 @@
 <!-- Sub-spec of ./README.md. One build run; depends on 01–04. -->
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [migrations, deletion, outbound-send]
 ---

@@ -1,5 +1,5 @@
 ---
-status: ready
+status: superseded
 ---
 
 > **Superseded (2026-08-03):** Historical plan only. Its semantic workspace tasks are replaced by

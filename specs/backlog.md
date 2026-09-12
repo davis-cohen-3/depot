@@ -17,7 +17,8 @@ trash, active-work stage) spec merged as #36, `status: ready`, one build run.
 **Backend status.** The [2026-09-08 audit](./backend-audit-2026-09-08.md) found the backend
 meets its user-facing requirements R1–R9 and that prod is healthy. Its four daily-use defects
 D1–D4 are fixed and merged (#30, #32); D11 went with the shell rebuild. Still open from that
-audit: D6, D7, D9, D10 — the *backend residuals* seed below (D5 is fixed). Deliberately absent, not
+audit: **D6 only** — the *backend residuals* seed below. D5, D8, D9 and D10 are fixed (#39,
+#40); D7 was closed won't-fix after a brainstorm found its common case already correct. Deliberately absent, not
 missing: any pane reading, so there is no "which agent needs me" signal
 (`desktop-flow/thoughts.md` 5).
 
@@ -73,17 +74,39 @@ missing: any pane reading, so there is no "which agent needs me" signal
     launch or trash made from the phone never pushed `tree_changed` to a desktop tab, and the
     trash-vs-dev-start exclusion held only within a listener. Now a `SharedState` (bus + both
     lock sets) is built once by `build_pair` and handed to both factories, which `_run_pair`
-    serves as instances. Note the bug only ever reproduced under `prod` with `DEPOT_TS_OWNER_LOGIN`
-    set — every other path takes `_run_single` and serves one app.
+    serves as instances. The audit's third clause — "Both also run `reconcile`" — was missed by
+    that first pass and fixed after: `SharedState.claim_boot()` gives the whole lifespan body to
+    whichever listener starts first. Note the bug only ever reproduced under `prod` with
+    `DEPOT_TS_OWNER_LOGIN` set — every other path takes `_run_single` and serves one app.
   - **D6 — create blocks on `setup_cmd`.** `POST /api/worktrees` returns only after `setup_cmd`
     finishes (up to 600 s, buffered on purpose); a phone client times out and the worktree exists
     half set-up with nothing in the tree saying so. Resurfaced by desktop-flow 01's late-create
     edge (`desktop-flow/thoughts.md` 36).
-  - **D7 — reconcile is boot-only.** A session ended outside Depot (`tmux kill-session`, a reboot)
-    stays `missing` until a daemon restart or a manual close.
-  - **D9 / D10 (low).** `discover` adopts any git checkout under `worktree_root` without checking
-    it belongs to `repo`; `make check` before `make setup` dies in `contract-check` with a
-    missing-binary error instead of "run make setup".
+  - **D7 — reconcile is boot-only. CLOSED, won't fix (2026-09-09, Davis).** The audit's framing
+    made this sound broader than it is. Three cases hide inside "ended outside Depot", and only
+    one is D7:
+    - *An agent exits on its own* — the common case, and already correct. `ensure_server` sets
+      `remain-on-exit on` server-wide, so the session survives with a dead pane, and `build_tree`
+      derives `exited` from `tmux.pane_states` on every request rather than from the store.
+      Nothing is stale.
+    - *The tmux server dies, or the box reboots* — the daemon goes with it and launchd restarts
+      it, so boot reconcile is exactly the right trigger. Already self-healing.
+    - *`tmux kill-session` while both the server and daemon keep running* — the only real D7. The
+      row renders as `missing` with `live=False`, which is honest rather than wrong: a session
+      Depot knows of and cannot see. The cost is one manual close, occasionally.
+    Rejected on cost: periodic reconcile is not a read. It adopts unknown tagged sessions (with
+    empty `project`/`worktree`) and reopens renamed ones, so polling it turns a boot-time
+    write path into a recurring one to remove a row the user can close in a click.
+    **The load-bearing assumption is `remain-on-exit on`.** If that is ever turned off, the first
+    case collapses into the third — agents exiting would leave stale rows on every run — and this
+    decision must be revisited, not inherited.
+  - **D9 — foreign checkouts adopted. FIXED.** `_status` now refuses a directory whose git
+    common dir is not the project's, covering `discover` and `status_of` at once. Davis's call:
+    skip silently — a foreign directory is simply not a worktree. Note two tests had built their
+    fixtures out of the defect (a bare `git init` standing in for a worktree) and were repaired
+    at the setup, not the assertion.
+  - **D10 — fresh-worktree gate failure. FIXED.** `contract-sync.sh` now checks for the
+    generators it invokes and names `make setup` instead of dying on an internal path.
   - Note for whoever touches `/api/tree` next: desktop-flow 02 adds one git subprocess per
     worktree (`touched_at`) on top of D4's one-call-per-worktree fix — fine at ~27 worktrees.
 
@@ -92,11 +115,14 @@ missing: any pane reading, so there is no "which agent needs me" signal
   been lived with: a palette over a pruned, readable rail of ~5 rows may be ceremony. Revisit as
   its own spec only if moving around still feels slow.
 
-- **Spec status drift (audit D8 class).** `fix-audit-d1-d4.md` still reads `status: ready` though
-  it merged as #30; every `control-plane-v1` and `agent-dashboard` sub-spec reads `ready` though
-  the former is built and merged and the latter superseded. A `docs-drift` pass plus status
-  flips; worth considering a gate check that a spec marked `ready` or `building` is not already
-  behind a merged PR.
+- **Spec status drift (audit D8 class). DONE — one residual.** The frontmatter is corrected: the
+  lifecycle in `specs/README.md` gained a `superseded` status (abandoned or replaced, never
+  shipped — distinct from `done`), 9 shipped specs moved to `done`, and 20 moved to `superseded`
+  (`agent-dashboard`, `workspace-memory-v1`, and the whole `depot-hardening` epic, which its own
+  header already described as superseded while its sub-specs read `ready`). No spec outside
+  `specs/templates/` now claims to be awaiting a build run. Residual: the gate check this seed
+  suggested — that a spec marked `ready` or `building` is not already behind a merged PR — is not
+  built, so nothing stops the drift recurring.
 
 - **Shell follow-ups (from the [shell rebuild](./shell-rebuild/README.md) epic).** Two pieces the
   rebuild deliberately left out: a **file browser** — the daemon has no directory-listing endpoint,

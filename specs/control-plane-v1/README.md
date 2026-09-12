@@ -1,5 +1,5 @@
 ---
-status: ready
+status: done
 tier: T3
 hotspots: [migrations, destructive-lifecycle, process-lifecycle, auth, path-traversal]
 ---

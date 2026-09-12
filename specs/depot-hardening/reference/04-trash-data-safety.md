@@ -1,5 +1,5 @@
 ---
-status: ready        # D3 resolved: warn on dirty git + copy .workspace aside; deps task 01
+status: superseded        # D3 resolved: warn on dirty git + copy .workspace aside; deps task 01
 tier: T3
 hotspots: []
 ---

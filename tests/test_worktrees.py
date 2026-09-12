@@ -406,7 +406,9 @@ def test_touched_at_falls_back_to_the_directory_mtime_on_an_unborn_branch(
 ) -> None:
     project = make_project(tmp_path)
     checkout = project.worktree_root / "unborn"
-    git("init", "-q", "-b", "main", str(checkout))
+    # A real worktree of the project, not a bare `git init`: an unrelated checkout under the
+    # root is refused outright now, so producing the unborn-branch state needs --orphan.
+    git("-C", str(project.repo), "worktree", "add", "--orphan", "-q", str(checkout))
 
     worktree = status_of(project, checkout)
 
@@ -481,3 +483,41 @@ def test_discover_sorts_and_skips_everything_that_is_not_a_git_checkout(tmp_path
     # Order must survive the thread pool, and only real checkouts may appear.
     assert [item.name for item in found] == ["alpha", "middle", "zebra"]
     assert all(item.project == "depot" for item in found)
+
+
+def _foreign_checkout(tmp_path: Path, at: Path) -> Path:
+    other = tmp_path / "other-repo"
+    other.mkdir()
+    git("init", "-q", "-b", "main", str(other))
+    git(
+        "-C",
+        str(other),
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        "init",
+    )
+    git("clone", "-q", str(other), str(at))
+    return at
+
+
+def test_discover_ignores_a_checkout_of_another_repo(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    create_worktree(project, "feature")
+    _foreign_checkout(tmp_path, project.worktree_root / "stranger")
+
+    found = {worktree.name for worktree in discover(project)}
+
+    assert found == {"feature"}
+
+
+def test_status_of_refuses_a_checkout_of_another_repo(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    intruder = _foreign_checkout(tmp_path, project.worktree_root / "stranger")
+
+    assert status_of(project, intruder) is None

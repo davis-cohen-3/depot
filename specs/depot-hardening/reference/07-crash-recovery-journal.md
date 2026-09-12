@@ -1,5 +1,5 @@
 ---
-status: ready        # design specified in v1 design.md; larger + lowest priority (deferrable)
+status: superseded        # design specified in v1 design.md; larger + lowest priority (deferrable)
 tier: T3
 hotspots: [migrations]
 ---

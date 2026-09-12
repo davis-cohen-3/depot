@@ -125,7 +125,35 @@ def _touched_at(path: Path, status_text: str) -> str:
     return datetime.fromtimestamp(newest, timezone.utc).isoformat()
 
 
-def _status(path: Path, project: str) -> Worktree | None:
+def _belongs_to(path: Path, repo: Path) -> bool:
+    """Whether `path` is a checkout of `repo` rather than some unrelated clone.
+
+    Every linked worktree shares its main repository's git directory, so the common dir is the
+    identity that survives being nested under `worktree_root`: a stranger clone dropped there
+    reports its own. Without this any git checkout under the root was adopted as a worktree,
+    with sessions and a dev port keyed to it (audit D9).
+    """
+    common = _run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], path)
+    if not common:
+        return False
+    try:
+        resolved = Path(common).resolve()
+    except OSError:
+        return False
+    # A non-bare repo keeps it at <repo>/.git; a bare one is its own common dir.
+    return resolved in (_resolve(repo / ".git"), _resolve(repo))
+
+
+def _resolve(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except OSError:
+        return None
+
+
+def _status(path: Path, project: str, repo: Path) -> Worktree | None:
+    if not _belongs_to(path, repo):
+        return None
     status_text = _run(
         # Without `quotePath=false` git C-escapes every non-ASCII path, and the escaped form
         # does not stat — a worktree whose only fresh file is `café.md` would read as dead.
@@ -160,7 +188,7 @@ def status_of(project: Project, path: Path) -> Worktree | None:
         return None
     if path.parent != project.worktree_root or not path.is_dir() or path.is_symlink():
         return None
-    return _status(path, project.name)
+    return _status(path, project.name, project.repo)
 
 
 def discover(project: Project) -> list[Worktree]:
@@ -176,7 +204,7 @@ def discover(project: Project) -> list[Worktree]:
     # Each status is an independent subprocess round-trip, so a serial loop made the tree cost
     # grow linearly with the worktree count. Bounded so a large root cannot fork-bomb the box.
     with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
-        statuses = pool.map(lambda entry: _status(entry, project.name), entries)
+        statuses = pool.map(lambda entry: _status(entry, project.name, project.repo), entries)
     return [worktree for worktree in statuses if worktree is not None]
 
 

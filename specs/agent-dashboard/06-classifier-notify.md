@@ -1,5 +1,5 @@
 ---
-status: ready
+status: superseded
 tier: T3
 hotspots: [outbound-send]
 ---
